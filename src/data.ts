@@ -1,0 +1,159 @@
+import Papa from 'papaparse'
+
+export type CellValue = string | number | null
+export type ColumnType = 'text' | 'number' | 'date'
+export type DataRow = Record<string, CellValue>
+
+export interface Dataset {
+  columns: string[]
+  rows: DataRow[]
+}
+
+export type Aggregation = 'none' | 'mean' | 'median' | 'sum' | 'count'
+
+const uniqueHeaders = (values: unknown[]): string[] => {
+  const seen = new Map<string, number>()
+
+  return values.map((value, index) => {
+    const base = String(value ?? '').trim() || `Kolumn ${index + 1}`
+    const count = (seen.get(base) ?? 0) + 1
+    seen.set(base, count)
+    return count === 1 ? base : `${base} (${count})`
+  })
+}
+
+const normalizeValue = (value: unknown): CellValue => {
+  if (value === null || value === undefined || value === '') return null
+  if (value instanceof Date) return value.toISOString().slice(0, 10)
+  if (typeof value === 'number' || typeof value === 'string') return value
+  return String(value)
+}
+
+const rowsFromMatrix = (matrix: unknown[][]): Dataset => {
+  const [headerRow, ...dataRows] = matrix
+  if (!headerRow?.length) throw new Error('Filen innehåller ingen tabell med rubriker.')
+
+  const columns = uniqueHeaders(headerRow)
+  const rows = dataRows
+    .filter((row) => row.some((value) => value !== null && value !== undefined && value !== ''))
+    .map((row) =>
+      Object.fromEntries(
+        columns.map((column, index) => [column, normalizeValue(row[index])]),
+      ) as DataRow,
+    )
+
+  if (!rows.length) throw new Error('Filen innehåller inga datarader.')
+  return { columns, rows }
+}
+
+export const parseDelimitedText = (text: string): Dataset => {
+  const result = Papa.parse<unknown[]>(text, {
+    skipEmptyLines: 'greedy',
+  })
+
+  if (result.errors.length) {
+    throw new Error(`Kunde inte läsa tabellen: ${result.errors[0].message}`)
+  }
+
+  return rowsFromMatrix(result.data)
+}
+
+export const parseExcelFile = async (file: File): Promise<Dataset> => {
+  const { default: readXlsxFile } = await import('read-excel-file/browser')
+  const [firstSheet] = await readXlsxFile(file)
+  return rowsFromMatrix(firstSheet?.data ?? [])
+}
+
+export const inferColumnTypes = (dataset: Dataset): Record<string, ColumnType> =>
+  Object.fromEntries(
+    dataset.columns.map((column) => {
+      const values = dataset.rows.map((row) => row[column]).filter((value) => value !== null)
+      const allNumeric =
+        values.length > 0 &&
+        values.every((value) => typeof value === 'number' || isNumeric(String(value)))
+      return [column, allNumeric ? 'number' : 'text']
+    }),
+  )
+
+const isNumeric = (value: string): boolean =>
+  value.trim() !== '' && Number.isFinite(Number(value.replace(',', '.')))
+
+export const convertColumn = (
+  dataset: Dataset,
+  column: string,
+  type: ColumnType,
+): Dataset => ({
+  ...dataset,
+  rows: dataset.rows.map((row) => {
+    const value = row[column]
+    if (value === null) return row
+    if (type === 'text') return { ...row, [column]: String(value) }
+    if (type === 'number') {
+      const number = typeof value === 'number' ? value : Number(String(value).replace(',', '.'))
+      return { ...row, [column]: Number.isFinite(number) ? number : null }
+    }
+
+    const date = new Date(String(value))
+    return {
+      ...row,
+      [column]: Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10),
+    }
+  }),
+})
+
+const numericValues = (values: CellValue[]): number[] =>
+  values
+    .map((value) => (typeof value === 'number' ? value : Number(String(value ?? '').replace(',', '.'))))
+    .filter(Number.isFinite)
+
+const median = (values: number[]): number => {
+  const sorted = [...values].sort((a, b) => a - b)
+  const middle = Math.floor(sorted.length / 2)
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
+}
+
+export const aggregateRows = (
+  rows: DataRow[],
+  xColumn: string,
+  valueColumn: string,
+  groupColumn: string,
+  aggregation: Aggregation,
+): DataRow[] => {
+  if (aggregation === 'none') return rows
+
+  const buckets = new Map<string, { x: CellValue; group: CellValue; values: CellValue[] }>()
+  for (const row of rows) {
+    const x = row[xColumn]
+    const group = groupColumn ? row[groupColumn] : null
+    const key = JSON.stringify([x, group])
+    const bucket = buckets.get(key) ?? { x, group, values: [] }
+    bucket.values.push(row[valueColumn])
+    buckets.set(key, bucket)
+  }
+
+  return [...buckets.values()].map(({ x, group, values }) => {
+    const nums = numericValues(values)
+    let result: CellValue
+    if (aggregation === 'count') result = values.filter((value) => value !== null).length
+    else if (aggregation === 'sum') {
+      result = nums.length ? nums.reduce((sum, value) => sum + value, 0) : null
+    }
+    else if (aggregation === 'mean') {
+      result = nums.length ? nums.reduce((sum, value) => sum + value, 0) / nums.length : null
+    } else result = nums.length ? median(nums) : null
+
+    return {
+      [xColumn]: x,
+      ...(groupColumn ? { [groupColumn]: group } : {}),
+      [valueColumn]: result,
+    }
+  })
+}
+
+export const toCsv = (dataset: Dataset): string =>
+  Papa.unparse(
+    dataset.rows.map((row) =>
+      Object.fromEntries(dataset.columns.map((column) => [column, row[column] ?? ''])),
+    ),
+    { columns: dataset.columns },
+  )
