@@ -27,6 +27,8 @@ jobs:
           cache: npm
       - name: Installera beroenden
         run: npm ci
+      - name: Testa appen
+        run: npm test
       - name: Bygg appen
         run: npm run build
       - name: Ladda upp byggresultat

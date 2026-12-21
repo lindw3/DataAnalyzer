@@ -29,7 +29,7 @@ const normalizeValue = (value: unknown): CellValue => {
   return String(value)
 }
 
-const rowsFromMatrix = (matrix: unknown[][]): Dataset => {
+export const rowsFromMatrix = (matrix: unknown[][]): Dataset => {
   const [headerRow, ...dataRows] = matrix
   if (!headerRow?.length) throw new Error('Filen innehåller ingen tabell med rubriker.')
 
@@ -103,7 +103,8 @@ export const convertColumn = (
 
 const numericValues = (values: CellValue[]): number[] =>
   values
-    .map((value) => (typeof value === 'number' ? value : Number(String(value ?? '').replace(',', '.'))))
+    .filter((value) => value !== null && String(value).trim() !== '')
+    .map((value) => (typeof value === 'number' ? value : Number(String(value).replace(',', '.'))))
     .filter(Number.isFinite)
 
 const median = (values: number[]): number => {

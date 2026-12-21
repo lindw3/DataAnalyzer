@@ -26,6 +26,12 @@ Arbetsflödet är:
 | --- | --- |
 | `src/App.tsx` | Startsida, analysverktyg, diagraminställningar och export |
 | `src/data.ts` | Fil- och textimport, typinferens, konvertering, aggregering och CSV-export |
+| `src/ManualGrid.tsx` | Manuell inmatning i celler och inklistring från kalkylblad |
+| `src/demo.ts` | Påhittade exempeldata på individnivå |
+| `src/chartFormatting.ts` | Formatering av värdeetiketter och validering av axelgränser |
+| `src/chartLabels.ts`, `src/measureChartLabels.ts` | Automatisk placering av värdeetiketter |
+| `src/layoutHelpers.ts` | Stödlinjer, snäppning och gruppering av text |
+| `src/ImageCrop.tsx` | Beskärning av uppladdade bilder |
 | `src/App.css`, `src/index.css` | Komponent- respektive global styling |
 | `.github/workflows/` | Automatisk byggning och publicering till GitHub Pages |
 
@@ -43,6 +49,15 @@ Import, analys och diagram bör hållas separerade. Sammanställningar ska vara 
 - SAV/SPSS-import ingår inte förrän ett lämpligt webbläsarbaserat stöd har utvärderats.
 - Analysfunktioner ska ha tydliga val och begripliga etiketter, inte kräva att användaren skriver kod eller kan statistisk terminologi.
 - Prioritera lättlästa figurer med bra exportkvalitet för presentationer.
-- Excel-import läser det första kalkylbladet; CSV kan också anges eller klistras in manuellt.
-- Bild i diagram stöder PNG, JPG och WebP. Figuren exporteras som PNG och tabellen som CSV.
+- Excel-import läser det första kalkylbladet; CSV-filer kan också importeras.
+- Manuell inmatning sker i ett cellrutnät med kolumnrubriker. Exempeldatan innehåller 100 påhittade individer.
+- Figurens utseende justeras i flikarna Översikt, Grupper och Element. Översikt har utfällbara avsnitt för rubriker, etiketter, y-axel och utseende. Rubrik och underrubrik kan formateras, flyttas i figuren och återställas var för sig. Ett klick öppnar rubrikens formatval och ett dubbelklick låter användaren redigera texten i figuren. Färgerna på värdeetiketter, axelrubriker och axelvärden kan anpassas. Y-axelns gränser tillämpas med Enter eller när ett inmatningsfält lämnas. Färger kan anges med färgväljare eller HEX-kod.
+- Ett klick på en diagramgrupp öppnar en ruta där gruppens utseende kan ändras.
+- Värdeetiketter kan visa tal, procentvärden eller andelar omräknade till procent med valfritt antal decimaler.
+- Under Grupper kan den valda gruppens etikettinställningar tillämpas på alla grupper. När valet är aktivt gäller efterföljande ändringar alla grupper, utan att färg eller linjetyp ändras.
+- Värdeetiketter placeras automatiskt för att undvika varandra och figurens staplar och linjer. För två närliggande linjer placeras etiketter helst på linjernas utsidor. Om utrymmet inte räcker visas alla etiketter ändå och de kan överlappa.
+- Under Element kan bilder (PNG, JPG och WebP) och textrutor läggas till, placeras och tas bort. Bilder kan dras, storleksändras med kanterna och beskäras; beskärningen kan återställas. Textrutor kan dras, få en egen färg och redigeras med dubbelklick. Bakgrundsfärgen kan ändras. Figuren exporteras som PNG och tabellen som CSV.
+- Under Element kan rubrik, underrubrik och textrutor markeras, centreras mot hela figuren och grupperas eller delas upp. En textgrupp flyttas som en enhet; centrering och återställning av en grupperad text flyttar även övriga texter i gruppen. Bilder kan centreras var för sig. Stödlinjer och snäppning hjälper vid flytt av text och bild; funktionen kan stängas av eller tillfälligt kringgås med Alt. Stödlinjerna ingår inte i PNG-exporten.
+- Diagrammet visar inga informationsrutor vid hovring och kan inte zoomas med mus eller pekskärm.
 - Dataset är tillfälliga och försvinner när användaren lämnar eller uppdaterar sidan.
+- Kör `npm test` för de automatiserade datatesterna.

@@ -8,7 +8,7 @@ Den här listan beskriver produktarbete efter och utöver den första körbara p
 
 - [x] Startsida med tydlig introduktion och väg in i verktyget.
 - [x] Importera CSV och XLSX samt visa en förhandsvisning av tabellen.
-- [x] Mata in eller klistra in en tabell manuellt.
+- [x] Mata in eller klistra in data i ett cellrutnät.
 - [x] Visa antal rader, kolumner och saknade värden.
 - [x] Ändra kolumntyp mellan text, kategori, tal och datum.
 - [x] Gruppera data och beräkna antal, summa, medelvärde och median.
@@ -18,8 +18,13 @@ Den här listan beskriver produktarbete efter och utöver den första körbara p
 
 - [x] Stapel-, histogram-, box-, punkt- och linjediagram.
 - [x] Användarvänlig koppling av kolumner till diagrammets axlar och grupper.
-- [x] Anpassa färger, typsnitt, rubrik, underrubrik, bildtext, värdeetiketter och axeltexter.
+- [x] Anpassa färger, typsnitt, rubrik, underrubrik, värdeetiketter och axeltexter.
+- [x] Välj en diagramgrupp genom att klicka i figuren och ändra gruppens utseende.
+- [x] Anpassa grupper i en ruta vid diagrammet och formatera värdeetiketter som tal eller procent.
 - [x] Lägg till en logotyp eller annan bild i diagrammets layout.
+- [x] Lägg till och placera bilder och textrutor samt ändra figurens bakgrundsfärg.
+- [x] Flytta och storleksändra bilder i figuren, beskära dem och redigera textrutor direkt.
+- [x] Placera värdeetiketter automatiskt och visa alla även när det är trångt.
 - [x] Exportera diagram som PNG och sammanställd data som CSV.
 - [ ] Säkerställ att exporten motsvarar diagrammets förhandsvisning.
 
