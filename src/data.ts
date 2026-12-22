@@ -129,6 +129,51 @@ const numericValues = (values: CellValue[]): number[] =>
     .map((value) => (typeof value === 'number' ? value : Number(String(value).replace(',', '.'))))
     .filter(Number.isFinite)
 
+export interface ColumnQuality {
+  column: string
+  missingCount: number
+  totalCount: number
+  outliers: { count: number; totalCount: number; keys: string[] } | null
+}
+
+export const assessDataQuality = (
+  rows: DataRow[],
+  columns: string[],
+  columnTypes: Record<string, ColumnType>,
+): ColumnQuality[] => columns.map((column) => {
+  let missingCount = 0
+  const numbers: { value: number; key: string }[] = []
+  for (const row of rows) {
+    const raw = row[column] ?? null
+    if (raw === null || (typeof raw === 'string' && raw.trim() === '')) {
+      missingCount += 1
+      continue
+    }
+    if (columnTypes[column] === 'number') {
+      const value = typeof raw === 'number' ? raw : Number(raw.replace(',', '.'))
+      if (Number.isFinite(value)) numbers.push({ value, key: valueFilterKey(raw) })
+    }
+  }
+
+  let outliers: ColumnQuality['outliers'] = null
+  if (numbers.length >= 4) {
+    const sorted = numbers.map((item) => item.value).sort((a, b) => a - b)
+    const quartile = (fraction: number) => {
+      const index = (sorted.length - 1) * fraction
+      const lower = Math.floor(index)
+      return sorted[lower] + (sorted[Math.ceil(index)] - sorted[lower]) * (index - lower)
+    }
+    const q1 = quartile(0.25)
+    const q3 = quartile(0.75)
+    const iqr = q3 - q1
+    const extreme = numbers.filter((item) => item.value < q1 - 1.5 * iqr || item.value > q3 + 1.5 * iqr)
+    if (extreme.length) {
+      outliers = { count: extreme.length, totalCount: numbers.length, keys: [...new Set(extreme.map((item) => item.key))] }
+    }
+  }
+  return { column, missingCount, totalCount: rows.length, outliers }
+})
+
 const median = (values: number[]): number => {
   const sorted = [...values].sort((a, b) => a - b)
   const middle = Math.floor(sorted.length / 2)

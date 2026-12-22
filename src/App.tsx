@@ -28,6 +28,7 @@ import {
 } from 'lucide-react'
 import {
   aggregateRows,
+  assessDataQuality,
   countPlottableRows,
   convertColumn,
   filterRows,
@@ -803,7 +804,9 @@ function App() {
     const id = createChartId()
     const config = createDatasetChartConfiguration(dataset)
     const currentConfig = captureChartConfiguration()
-    const next: ChartTab = { id, name: `Figur ${chartTabs.length + 1}`, config }
+    let number = 1
+    while (chartTabs.some((tab) => tab.name === `Figur ${number}`)) number += 1
+    const next: ChartTab = { id, name: `Figur ${number}`, config }
     setChartTabs((current) => [
       ...current.map((tab) => tab.id === activeChartId ? { ...tab, config: currentConfig } : tab),
       next,
@@ -827,6 +830,27 @@ function App() {
     setActiveChartId(id)
     applyChartConfiguration(config)
     setActiveTab('chart')
+  }
+
+  const removeChart = (id: string) => {
+    const index = chartTabs.findIndex((tab) => tab.id === id)
+    if (index < 0 || !dataset) return
+    const remaining = chartTabs.filter((tab) => tab.id !== id)
+    setRenamingChartId(null)
+    if (!remaining.length) {
+      const nextId = createChartId()
+      const config = createDatasetChartConfiguration(dataset)
+      setChartTabs([{ id: nextId, name: 'Figur 1', config }])
+      setActiveChartId(nextId)
+      applyChartConfiguration(config)
+    } else {
+      setChartTabs(remaining)
+      if (id === activeChartId) {
+        const next = remaining[Math.min(index, remaining.length - 1)]
+        setActiveChartId(next.id)
+        applyChartConfiguration(next.config)
+      }
+    }
   }
 
   const beginChartRename = (tab: ChartTab) => {
@@ -956,6 +980,25 @@ function App() {
     return result
   }, [dataset, columnTypes])
   const activeColumnFilterCount = Object.keys(columnFilters).length
+  const qualityWarnings = useMemo(
+    () => dataset ? assessDataQuality(filteredRows, dataset.columns, columnTypes)
+      .filter((item) => (item.totalCount > 0 && item.missingCount / item.totalCount >= 0.2) || item.outliers) : [],
+    [dataset, filteredRows, columnTypes],
+  )
+
+  const excludeOutliers = (column: string, keys: string[]) => {
+    const excluded = new Set(keys)
+    setColumnFilters((current) => ({
+      ...current,
+      [column]: (current[column] ?? (columnFilterOptions[column] ?? []).map((option) => option.key))
+        .filter((key) => !excluded.has(key)),
+    }))
+  }
+
+  const formatPercent = (count: number, total: number) => {
+    const percent = count / total * 100
+    return percent > 0 && percent < 0.01 ? '<0,01' : percent.toLocaleString('sv-SE', { maximumFractionDigits: 2 })
+  }
 
   const analyzedRows = useMemo(() => {
     if (!dataset || !xColumn || !valueColumn) return []
@@ -1742,6 +1785,7 @@ function App() {
             </section>
           ) : (
             <div className="workspace">
+              <div className="workspace-sidebar">
               <aside className="control-panel">
                 <div className="panel-heading"><div><div className="eyebrow">ANALYSVERKTYG</div><h2>Analysera och visualisera</h2></div><button className="icon-button" onClick={() => setDataset(null)} aria-label="Stäng dataset"><X size={17} /></button></div>
                 <div className="dataset-chip"><span><Database size={16} /></span><div><b>{filteredRows.length === dataset.rows.length ? `${dataset.rows.length} rader` : `${filteredRows.length} av ${dataset.rows.length} rader`}</b><small>{dataset.columns.length} kolumner · {missingCellCount} saknade värden</small></div><Check size={15} className="chip-check" /></div>
@@ -1848,6 +1892,26 @@ function App() {
                   </>
                 )}
               </aside>
+              {activeTab === 'data' && <section className="quality-panel" aria-label="Datakvalitet">
+                <h2>Datatäckning och kvalitet</h2>
+                <p>Kontrollen gäller raderna efter filtrering.</p>
+                {qualityWarnings.length ? qualityWarnings.map(({ column, missingCount, totalCount, outliers }) => (
+                  <div className="quality-column" key={column}>
+                    <h3>{column}</h3>
+                    {totalCount > 0 && missingCount / totalCount >= 0.2 && (
+                      <p><strong>Datatäckning:</strong> {missingCount} av {totalCount} värden saknas ({formatPercent(missingCount, totalCount)} %).</p>
+                    )}
+                    {outliers && (
+                      <>
+                        <p><strong>Möjliga extremvärden:</strong> {outliers.count} av {outliers.totalCount} numeriska värden ({formatPercent(outliers.count, outliers.totalCount)} %), enligt 1,5 × IQR. Extremvärden är inte nödvändigtvis fel.</p>
+                        <button type="button" className="quality-action" onClick={() => excludeOutliers(column, outliers.keys)}>Exkludera extremvärden i {column}</button>
+                        <p>Filtret kan ändras eller tas bort i datatabellen.</p>
+                      </>
+                    )}
+                  </div>
+                )) : <p>{filteredRows.length ? 'Inga varningar upptäcktes.' : 'Inga rader att kontrollera.'}</p>}
+              </section>}
+              </div>
 
               <section className="results-panel">
                 <div className="results-heading">
@@ -1962,8 +2026,6 @@ function App() {
                         </section>
                       )}
                     </div>
-                    <div className="chart-meta"><span><span className="meta-dot" /> Uppdateras när du ändrar inställningar</span><span>{plottedPointCount} {plottedPointCount === 1 ? 'datapunkt' : 'datapunkter'}</span></div>
-                    <div className="insight-tip"><span className="tip-icon"><MousePointer2 size={16} /></span><p>Klicka på en grupp eller rubrik i figuren för att ändra utseendet. Dubbelklicka på en rubrik för att ändra texten.</p></div>
                     <div className="chart-tabs" aria-label="Figurflikar">
                       <button className="chart-tab-add" type="button" aria-label="Lägg till figur" title="Lägg till figur" onClick={addChart}><Plus size={16} /></button>
                       {chartTabs.map((tab) => (
@@ -2003,6 +2065,15 @@ function App() {
                             onClick={() => duplicateChart(tab.id)}
                           >
                             <Copy size={13} />
+                          </button>
+                          <button
+                            className="chart-tab-remove"
+                            type="button"
+                            aria-label={`Ta bort fliken ${tab.name}`}
+                            title="Ta bort figur"
+                            onClick={() => removeChart(tab.id)}
+                          >
+                            <X size={13} />
                           </button>
                         </div>
                       ))}
@@ -2131,7 +2202,7 @@ function App() {
                     <div className="table-footer"><span>{filteredRows.length} rader {activeColumnFilterCount ? 'visas efter filtrering' : 'totalt'}</span></div>
                   </div>
                 )}
-                <div className="privacy-footer"><Check size={15} /> Bearbetas lokalt i din webbläsare <span>·</span> Ingen inloggning behövs</div>
+                <div className="privacy-footer"><Check size={15} /> Bearbetas lokalt i din webbläsare <span>·</span></div>
               </section>
             </div>
           )}

@@ -950,15 +950,69 @@
   padding-top: 22px;
 }
 
-.control-panel {
+.workspace-sidebar {
   align-self: start;
-  background: #fff;
-  border: 1px solid #e7ece8;
-  border-radius: 9px;
   max-height: calc(100vh - 24px);
   overflow: auto;
   position: sticky;
   top: 12px;
+}
+
+.control-panel,
+.quality-panel {
+  background: #fff;
+  border: 1px solid #e7ece8;
+  border-radius: 9px;
+}
+
+.quality-panel {
+  margin-top: 12px;
+  padding: 12px;
+}
+
+.quality-panel h2 {
+  color: #354940;
+  font-size: 13px;
+  margin: 0 0 6px;
+}
+
+.quality-panel h3 {
+  color: #51472f;
+  font-size: 11px;
+  margin: 0 0 5px;
+  overflow-wrap: anywhere;
+}
+
+.quality-panel p {
+  color: #66746b;
+  font-size: 10px;
+  line-height: 1.5;
+  margin: 5px 0;
+}
+
+.quality-column {
+  background: #fbf8ef;
+  border: 1px solid #ede4ca;
+  border-radius: 6px;
+  margin-top: 8px;
+  padding: 9px;
+}
+
+.quality-action {
+  background: #fff;
+  border: 1px solid #bba97e;
+  border-radius: 5px;
+  color: #564820;
+  cursor: pointer;
+  font: inherit;
+  font-size: 10px;
+  margin-top: 4px;
+  padding: 6px 8px;
+  text-align: left;
+}
+
+.quality-action:hover {
+  background: #f5efd9;
 }
 
 .control-panel .panel-heading {
@@ -1611,7 +1665,8 @@
 }
 
 .chart-tab-add,
-.chart-tab-duplicate {
+.chart-tab-duplicate,
+.chart-tab-remove {
   align-items: center;
   background: transparent;
   border: 0;
@@ -1668,7 +1723,8 @@
   font-weight: 650;
 }
 
-.chart-tab-duplicate {
+.chart-tab-duplicate,
+.chart-tab-remove {
   border-radius: 4px;
   height: 24px;
   margin-right: 3px;
@@ -1676,7 +1732,8 @@
   width: 24px;
 }
 
-.chart-tab-duplicate:hover {
+.chart-tab-duplicate:hover,
+.chart-tab-remove:hover {
   background: #dfe9df;
   color: #3d6650;
   opacity: 1;
@@ -2738,9 +2795,9 @@
       grid-template-columns: 1fr;
     }
 
-    .control-panel {
+    .workspace-sidebar {
       max-height: none;
-      overflow: hidden;
+      overflow: visible;
       position: static;
     }
   }

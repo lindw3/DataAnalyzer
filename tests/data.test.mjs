@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { aggregateRows, countPlottableRows, filterRows, inferColumnTypes, rowsFromMatrix, valueFilterKey } from '../src/data.ts'
+import { aggregateRows, assessDataQuality, countPlottableRows, filterRows, inferColumnTypes, rowsFromMatrix, valueFilterKey } from '../src/data.ts'
 import { demoDataset } from '../src/demo.ts'
 
 test('exempeldatan innehåller 100 personer över fem år och går att gruppera', () => {
@@ -62,11 +62,54 @@ test('kolumnfilter kombineras och skiljer saknade värden från text', () => {
     Land: [valueFilterKey('Sverige'), valueFilterKey(null)],
     År: [valueFilterKey('2024')],
   })
-
   assert.deepEqual(filtered, [
     { Land: 'Sverige', År: '2024' },
     { Land: null, År: '2024' },
   ])
+})
+
+test('datakvalitet räknar saknade värden och extremvärden med interpolerade kvartiler', () => {
+  const rows = [1, 2, 3, 4, 5, 6, 7, 30, null, null].map((value) => ({ Mått: value }))
+  const [quality] = assessDataQuality(rows, ['Mått'], { Mått: 'number' })
+  assert.equal(quality.missingCount, 2)
+  assert.equal(quality.totalCount, 10)
+  assert.deepEqual(quality.outliers, { count: 1, totalCount: 8, keys: [valueFilterKey(30)] })
+
+  const filtered = filterRows(rows, { Mått: [valueFilterKey(1), valueFilterKey(2), valueFilterKey(3)] })
+  const [filteredQuality] = assessDataQuality(filtered, ['Mått'], { Mått: 'number' })
+  assert.equal(filteredQuality.totalCount, 3)
+  assert.equal(filteredQuality.outliers, null)
+})
+
+test('extremvärden räknas per rad, kan finnas på båda sidor och bevarar ursprunglig värdetyp', () => {
+  const rows = [-10, '1', 1, 1, 1, 1, 1, 1, 1, '20', '20', null].map((value) => ({ Mått: value }))
+  const [quality] = assessDataQuality(rows, ['Mått'], { Mått: 'number' })
+  assert.deepEqual(quality.outliers, {
+    count: 3,
+    totalCount: 11,
+    keys: [valueFilterKey(-10), valueFilterKey('20')],
+  })
+  const excluded = new Set(quality.outliers.keys)
+  const kept = [...new Set(rows.map((row) => valueFilterKey(row.Mått)))].filter((key) => !excluded.has(key))
+  assert.equal(filterRows(rows, { Mått: kept }).length, 9)
+  assert.equal(filterRows(rows, {}).length, 12)
+})
+
+test('datakvalitet ignorerar ogiltiga numeriska värden och hittar inga extremvärden i tomma eller lika värden', () => {
+  const rows = [{ Mått: 1 }, { Mått: '1' }, { Mått: 1 }, { Mått: 1 }, { Mått: 'fel' }, { Mått: null }, { Mått: ' ' }]
+  const [quality] = assessDataQuality(rows, ['Mått'], { Mått: 'number' })
+  assert.equal(quality.missingCount, 2)
+  assert.equal(quality.outliers, null)
+  assert.deepEqual(assessDataQuality([], ['Mått'], { Mått: 'number' })[0], {
+    column: 'Mått', missingCount: 0, totalCount: 0, outliers: null,
+  })
+})
+
+test('värden exakt på IQR-gränsen räknas inte som extremvärden', () => {
+  const rows = [0, 0, 0, 0, 2, 2, 2, 5].map((value) => ({ Mått: value }))
+  assert.equal(assessDataQuality(rows, ['Mått'], { Mått: 'number' })[0].outliers, null)
+  rows[7].Mått = 5.1
+  assert.equal(assessDataQuality(rows, ['Mått'], { Mått: 'number' })[0].outliers.count, 1)
 })
 
 test('celltabellen bevarar tomma celler och utelämnar tomma rader', () => {
