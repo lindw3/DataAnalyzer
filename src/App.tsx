@@ -28,7 +28,6 @@ import {
 import {
   aggregateRows,
   assessDataQuality,
-  countPlottableRows,
   convertColumn,
   filterRows,
   inferColumnTypes,
