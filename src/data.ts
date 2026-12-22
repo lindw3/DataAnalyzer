@@ -21,7 +21,6 @@ const uniqueHeaders = (values: unknown[]): string[] => {
     return count === 1 ? base : `${base} (${count})`
   })
 }
-
 const normalizeValue = (value: unknown): CellValue => {
   if (value === null || value === undefined || value === '') return null
   if (value instanceof Date) return value.toISOString().slice(0, 10)
@@ -77,6 +76,29 @@ export const inferColumnTypes = (dataset: Dataset): Record<string, ColumnType> =
 
 const isNumeric = (value: string): boolean =>
   value.trim() !== '' && Number.isFinite(Number(value.replace(',', '.')))
+
+export const countPlottableRows = (
+  rows: DataRow[],
+  valueColumn: string,
+  xColumn?: string,
+): number =>
+  rows.filter((row) =>
+    isNumeric(String(row[valueColumn] ?? '')) &&
+    (xColumn === undefined || row[xColumn] !== null),
+  ).length
+
+export const valueFilterKey = (value: CellValue): string => JSON.stringify([typeof value, value])
+
+export const filterRows = (
+  rows: DataRow[],
+  filters: Record<string, string[]>,
+): DataRow[] => {
+  const activeFilters = Object.entries(filters).map(([column, values]) => [column, new Set(values)] as const)
+  if (!activeFilters.length) return rows
+  return rows.filter((row) =>
+    activeFilters.every(([column, values]) => values.has(valueFilterKey(row[column] ?? null))),
+  )
+}
 
 export const convertColumn = (
   dataset: Dataset,
@@ -150,11 +172,3 @@ export const aggregateRows = (
     }
   })
 }
-
-export const toCsv = (dataset: Dataset): string =>
-  Papa.unparse(
-    dataset.rows.map((row) =>
-      Object.fromEntries(dataset.columns.map((column) => [column, row[column] ?? ''])),
-    ),
-    { columns: dataset.columns },
-  )

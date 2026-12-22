@@ -4,11 +4,13 @@ import {
   ArrowLeft,
   ArrowRight,
   AlignHorizontalJustifyCenter,
+  AlignVerticalJustifyCenter,
   BarChart3,
   Check,
   ChevronDown,
   Circle,
   CircleHelp,
+  Copy,
   Database,
   FileSpreadsheet,
   FileUp,
@@ -18,6 +20,7 @@ import {
   MousePointer2,
   Plus,
   RotateCcw,
+  Search,
   Settings2,
   Sparkles,
   Upload,
@@ -25,16 +28,20 @@ import {
 } from 'lucide-react'
 import {
   aggregateRows,
+  countPlottableRows,
   convertColumn,
+  filterRows,
   inferColumnTypes,
   parseDelimitedText,
   parseExcelFile,
-  toCsv,
   type Aggregation,
+  type CellValue,
   type ColumnType,
   type DataRow,
   type Dataset,
+  valueFilterKey,
 } from './data'
+import { createXlsx } from './exportXlsx'
 import ManualGrid from './ManualGrid'
 import { demoDataset } from './demo'
 import { canvasToPaper, formatValueLabel, histogramLabelTemplate, paperToCanvas, parseAxisLimits, resolveLabelOptions, type AxisLimits, type ChartBounds, type ChartPoint, type LabelFormat, type LabelOptions } from './chartFormatting'
@@ -64,6 +71,55 @@ type TitlePopup = { kind: TitleKind; x: number; edge: 'top' | 'bottom'; offset: 
 type EditingText = { text: string; left: number; top: number } & ({ kind: 'box'; id: string } | { kind: TitleKind })
 type OverlayRect = { left: number; top: number; width: number; height: number }
 type ImageHandle = 'move' | 'left' | 'right' | 'top' | 'bottom' | 'corner'
+type ColumnFilterOption = { key: string; label: string; count: number }
+interface ChartConfiguration {
+  chartType: ChartType
+  xColumn: string
+  valueColumn: string
+  groupColumn: string
+  aggregation: Aggregation
+  title: string
+  titleCustomized: boolean
+  titleColor: string
+  titleSize: number
+  titleBold: boolean
+  titleItalic: boolean
+  titlePosition: ChartPoint | null
+  subtitle: string
+  subtitleColor: string
+  subtitleSize: number
+  subtitleBold: boolean
+  subtitleItalic: boolean
+  subtitlePosition: ChartPoint | null
+  valueLabelColor: string
+  axisTitleColor: string
+  axisTickColor: string
+  showValueLabels: boolean
+  applyAllLabels: boolean
+  sharedLabelOptions: LabelOptions
+  xLabel: string
+  yLabel: string
+  histogramXLabel: string | null
+  histogramYLabel: string | null
+  boxXLabel: string | null
+  yMinimum: string
+  yMaximum: string
+  yLimits: AxisLimits
+  paletteName: string
+  fontFamily: string
+  lineDash: LineDash
+  lineWidth: number
+  barThickness: number
+  seriesStyles: Record<string, SeriesStyle>
+  selectedSeries: string
+  appearanceTab: AppearanceTab
+  backgroundColor: string
+  images: ChartImage[]
+  textBoxes: ChartText[]
+  textGroups: string[][]
+  snapEnabled: boolean
+}
+type ChartTab = { id: string; name: string; config: ChartConfiguration }
 
 const EMPTY_ROWS: DataRow[] = []
 const PLOT_CONFIG = { responsive: true, displayModeBar: false, displaylogo: false, scrollZoom: false, doubleClick: false as const, toImageButtonOptions: { format: 'png' as const, filename: 'dataanalyzer-diagram', width: 1400, height: 900, scale: 2 } }
@@ -121,6 +177,163 @@ const getNumeric = (value: unknown): number | null => {
   if (typeof value !== 'string' || value.trim() === '') return null
   const parsed = Number(value.replace(',', '.'))
   return Number.isFinite(parsed) ? parsed : null
+}
+
+const createInitialChartConfiguration = (): ChartConfiguration => ({
+  chartType: 'line',
+  xColumn: '',
+  valueColumn: '',
+  groupColumn: '',
+  aggregation: 'mean',
+  title: 'Arbetstrivsel över tid',
+  titleCustomized: false,
+  titleColor: '#20322e',
+  titleSize: 19,
+  titleBold: false,
+  titleItalic: false,
+  titlePosition: null,
+  subtitle: 'Genomsnittligt resultat per år',
+  subtitleColor: '#89938f',
+  subtitleSize: 12,
+  subtitleBold: false,
+  subtitleItalic: false,
+  subtitlePosition: null,
+  valueLabelColor: '#68736f',
+  axisTitleColor: '#68736f',
+  axisTickColor: '#74807b',
+  showValueLabels: false,
+  applyAllLabels: false,
+  sharedLabelOptions: { showLabels: false, labelFormat: 'number', decimals: 1 },
+  xLabel: 'År',
+  yLabel: 'Arbetstrivsel (%)',
+  histogramXLabel: null,
+  histogramYLabel: null,
+  boxXLabel: null,
+  yMinimum: '',
+  yMaximum: '',
+  yLimits: [null, null],
+  paletteName: 'ocean',
+  fontFamily: 'Arial',
+  lineDash: 'solid',
+  lineWidth: 2.5,
+  barThickness: 7,
+  seriesStyles: {},
+  selectedSeries: '',
+  appearanceTab: 'overview',
+  backgroundColor: '#ffffff',
+  images: [],
+  textBoxes: [],
+  textGroups: [],
+  snapEnabled: true,
+})
+
+const cloneChartConfiguration = (config: ChartConfiguration): ChartConfiguration => ({
+  ...config,
+  titlePosition: config.titlePosition ? { ...config.titlePosition } : null,
+  subtitlePosition: config.subtitlePosition ? { ...config.subtitlePosition } : null,
+  yLimits: [...config.yLimits],
+  sharedLabelOptions: { ...config.sharedLabelOptions },
+  seriesStyles: Object.fromEntries(Object.entries(config.seriesStyles).map(([name, style]) => [name, { ...style }])),
+  images: config.images.map((image) => ({ ...image, crop: { ...image.crop } })),
+  textBoxes: config.textBoxes.map((box) => ({ ...box })),
+  textGroups: config.textGroups.map((group) => [...group]),
+})
+
+const chartFilename = (name: string): string => {
+  const safeName = Array.from(name.trim())
+    .filter((character) => character.charCodeAt(0) >= 32)
+    .join('')
+    .replace(/[<>:"/\\|?*]/g, '_')
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^[._]+|[. ]+$/g, '')
+  return `da_${safeName || 'figur'}`
+}
+
+interface ColumnValueFilterProps {
+  column: string
+  options: ColumnFilterOption[]
+  selectedKeys: string[] | undefined
+  onChange: (selectedKeys: string[] | undefined) => void
+}
+
+function ColumnValueFilter({ column, options, selectedKeys, onChange }: ColumnValueFilterProps) {
+  const [search, setSearch] = useState('')
+  const [scrollTop, setScrollTop] = useState(0)
+  const listRef = useRef<HTMLDivElement>(null)
+  const matchingOptions = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase()
+    return query ? options.filter((option) => option.label.toLocaleLowerCase().includes(query)) : options
+  }, [options, search])
+  const rowHeight = 30
+  const visibleCount = 8
+  const firstVisible = Math.min(Math.floor(scrollTop / rowHeight), Math.max(0, matchingOptions.length - visibleCount))
+  const visibleOptions = matchingOptions.slice(firstVisible, firstVisible + visibleCount)
+  const selected = selectedKeys === undefined ? null : new Set(selectedKeys)
+
+  const updateVisibleOptions = (checked: boolean) => {
+    const next = new Set(selectedKeys ?? options.map((option) => option.key))
+    for (const option of matchingOptions) {
+      if (checked) next.add(option.key)
+      else next.delete(option.key)
+    }
+    onChange(next.size === options.length ? undefined : [...next])
+  }
+
+  const updateOption = (option: ColumnFilterOption, checked: boolean) => {
+    const next = new Set(selectedKeys ?? options.map((item) => item.key))
+    if (checked) next.add(option.key)
+    else next.delete(option.key)
+    onChange(next.size === options.length ? undefined : [...next])
+  }
+
+  return (
+    <details className="column-filter">
+      <summary aria-label={`Filtrera ${column}`} title={`Filtrera ${column}`} className={selectedKeys === undefined ? '' : 'is-filtered'}>
+        <ListFilter size={13} />
+      </summary>
+      <div className="column-filter-popover" role="dialog" aria-label={`Filtrera ${column}`}>
+        <label className="column-filter-search">
+          <Search size={14} />
+          <input aria-label={`Sök värden i ${column}`} value={search} onChange={(event) => {
+            setSearch(event.target.value)
+            setScrollTop(0)
+            if (listRef.current) listRef.current.scrollTop = 0
+          }} placeholder="Sök värden…" />
+        </label>
+        <div className="column-filter-actions">
+          <button type="button" onClick={() => search ? updateVisibleOptions(true) : onChange(undefined)}>Markera alla</button>
+          <button type="button" onClick={() => search ? updateVisibleOptions(false) : onChange([])}>Avmarkera alla</button>
+        </div>
+        <div className="column-filter-count">{selectedKeys === undefined ? options.length : selectedKeys.length} av {options.length} värden valda</div>
+        {matchingOptions.length ? (
+          <div
+            ref={listRef}
+            className="column-filter-options"
+            role="group"
+            aria-label={`Värden i ${column}`}
+            onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+          >
+            <div className="column-filter-spacer" style={{ height: matchingOptions.length * rowHeight }}>
+              <div className="column-filter-window" style={{ transform: `translateY(${firstVisible * rowHeight}px)` }}>
+                {visibleOptions.map((option) => (
+                  <label className="column-filter-option" key={option.key} style={{ height: rowHeight }}>
+                    <input
+                      type="checkbox"
+                      checked={selected === null || selected.has(option.key)}
+                      onChange={(event) => updateOption(option, event.target.checked)}
+                    />
+                    <span title={option.label}>{option.label}</span>
+                    <small>{option.count}</small>
+                  </label>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : <p className="column-filter-empty">Inga värden matchar sökningen.</p>}
+      </div>
+    </details>
+  )
 }
 
 interface ColorFieldProps {
@@ -237,13 +450,22 @@ function App() {
   const [screen, setScreen] = useState<Screen>('home')
   const [dataset, setDataset] = useState<Dataset | null>(null)
   const [columnTypes, setColumnTypes] = useState<Record<string, ColumnType>>({})
-  const [activeTab, setActiveTab] = useState<'data' | 'chart'>('chart')
+  const [columnFilters, setColumnFilters] = useState<Record<string, string[]>>({})
+  const [activeTab, setActiveTab] = useState<'data' | 'chart'>('data')
+  const [chartTabs, setChartTabs] = useState<ChartTab[]>(() => [{
+    id: 'figure-1',
+    name: 'Figur 1',
+    config: createInitialChartConfiguration(),
+  }])
+  const [activeChartId, setActiveChartId] = useState('figure-1')
+  const [renamingChartId, setRenamingChartId] = useState<string | null>(null)
+  const [chartNameDraft, setChartNameDraft] = useState('')
   const [chartType, setChartType] = useState<ChartType>('line')
   const [xColumn, setXColumn] = useState('')
   const [valueColumn, setValueColumn] = useState('')
   const [groupColumn, setGroupColumn] = useState('')
   const [aggregation, setAggregation] = useState<Aggregation>('mean')
-  const [title, setTitle] = useState('Nöjdhet över tid')
+  const [title, setTitle] = useState('Arbetstrivsel över tid')
   const [titleCustomized, setTitleCustomized] = useState(false)
   const [titleColor, setTitleColor] = useState('#20322e')
   const [titleSize, setTitleSize] = useState(19)
@@ -263,7 +485,7 @@ function App() {
   const [applyAllLabels, setApplyAllLabels] = useState(false)
   const [sharedLabelOptions, setSharedLabelOptions] = useState<LabelOptions>({ showLabels: false, labelFormat: 'number', decimals: 1 })
   const [xLabel, setXLabel] = useState('År')
-  const [yLabel, setYLabel] = useState('Nöjdhet (%)')
+  const [yLabel, setYLabel] = useState('Arbetstrivsel (%)')
   const [histogramXLabel, setHistogramXLabel] = useState<string | null>(null)
   const [histogramYLabel, setHistogramYLabel] = useState<string | null>(null)
   const [boxXLabel, setBoxXLabel] = useState<string | null>(null)
@@ -308,12 +530,124 @@ function App() {
   const appearanceRef = useRef<HTMLElement | null>(null)
   const popupRef = useRef<HTMLElement | null>(null)
   const lastChartClick = useRef({ x: 0, y: 0 })
+  const nextChartId = useRef(2)
   const nextElementId = useRef(0)
   const measureFrame = useRef(0)
   const fontFamilyRef = useRef(fontFamily)
   const textBoxCountRef = useRef(textBoxes.length)
   const suppressChartClick = useRef(false)
   const textDragCleanup = useRef<(() => void) | null>(null)
+
+  const captureChartConfiguration = (): ChartConfiguration => cloneChartConfiguration({
+    chartType,
+    xColumn,
+    valueColumn,
+    groupColumn,
+    aggregation,
+    title,
+    titleCustomized,
+    titleColor,
+    titleSize,
+    titleBold,
+    titleItalic,
+    titlePosition,
+    subtitle,
+    subtitleColor,
+    subtitleSize,
+    subtitleBold,
+    subtitleItalic,
+    subtitlePosition,
+    valueLabelColor,
+    axisTitleColor,
+    axisTickColor,
+    showValueLabels,
+    applyAllLabels,
+    sharedLabelOptions,
+    xLabel,
+    yLabel,
+    histogramXLabel,
+    histogramYLabel,
+    boxXLabel,
+    yMinimum,
+    yMaximum,
+    yLimits,
+    paletteName,
+    fontFamily,
+    lineDash,
+    lineWidth,
+    barThickness,
+    seriesStyles,
+    selectedSeries,
+    appearanceTab,
+    backgroundColor,
+    images,
+    textBoxes,
+    textGroups,
+    snapEnabled,
+  })
+
+  const applyChartConfiguration = (config: ChartConfiguration) => {
+    setChartType(config.chartType)
+    setXColumn(config.xColumn)
+    setValueColumn(config.valueColumn)
+    setGroupColumn(config.groupColumn)
+    setAggregation(config.aggregation)
+    setTitle(config.title)
+    setTitleCustomized(config.titleCustomized)
+    setTitleColor(config.titleColor)
+    setTitleSize(config.titleSize)
+    setTitleBold(config.titleBold)
+    setTitleItalic(config.titleItalic)
+    setTitlePosition(config.titlePosition)
+    setSubtitle(config.subtitle)
+    setSubtitleColor(config.subtitleColor)
+    setSubtitleSize(config.subtitleSize)
+    setSubtitleBold(config.subtitleBold)
+    setSubtitleItalic(config.subtitleItalic)
+    setSubtitlePosition(config.subtitlePosition)
+    setValueLabelColor(config.valueLabelColor)
+    setAxisTitleColor(config.axisTitleColor)
+    setAxisTickColor(config.axisTickColor)
+    setShowValueLabels(config.showValueLabels)
+    setApplyAllLabels(config.applyAllLabels)
+    setSharedLabelOptions(config.sharedLabelOptions)
+    setXLabel(config.xLabel)
+    setYLabel(config.yLabel)
+    setHistogramXLabel(config.histogramXLabel)
+    setHistogramYLabel(config.histogramYLabel)
+    setBoxXLabel(config.boxXLabel)
+    setYMinimum(config.yMinimum)
+    setYMaximum(config.yMaximum)
+    setYLimits(config.yLimits)
+    setPaletteName(config.paletteName)
+    setFontFamily(config.fontFamily)
+    setLineDash(config.lineDash)
+    setLineWidth(config.lineWidth)
+    setBarThickness(config.barThickness)
+    setSeriesStyles(config.seriesStyles)
+    setSelectedSeries(config.selectedSeries)
+    setAppearanceTab(config.appearanceTab)
+    setBackgroundColor(config.backgroundColor)
+    setImages(config.images)
+    setTextBoxes(config.textBoxes)
+    setSelectedTexts([])
+    setTextGroups(config.textGroups)
+    setSnapEnabled(config.snapEnabled)
+    setOverviewFieldToFocus(null)
+    setSeriesPopup(null)
+    setTitlePopup(null)
+    setLayoutGuides([])
+    setLabelPositions([])
+    setImageRects([])
+    setSelectedImage(null)
+    setCropImage(null)
+    setEditingText(null)
+    setAxisError('')
+    setError('')
+  }
+
+  const createChartId = () => `figure-${nextChartId.current++}`
+  const activeChart = chartTabs.find((tab) => tab.id === activeChartId) ?? chartTabs[0]
 
   const selectSeriesFromChart = (name: string, clientX: number, clientY: number) => {
     const rect = chartCardRef.current?.getBoundingClientRect()
@@ -416,42 +750,94 @@ function App() {
     setManualOpen(true)
   }
 
+  const createDatasetChartConfiguration = (source: Dataset, name?: string): ChartConfiguration => {
+    const types = inferColumnTypes(source)
+    const likelyTime = source.columns.find((column) => /år|year|datum|date/i.test(column))
+    const x = likelyTime ?? source.columns.find((column) => types[column] !== 'number') ?? source.columns[0] ?? ''
+    const numericColumns = source.columns.filter((column) => types[column] === 'number' && column !== x)
+    const numeric = numericColumns[0] ?? source.columns.find((column) => types[column] === 'number') ?? source.columns[0] ?? ''
+    const nonNumeric = source.columns.find((column) => column !== numeric && column !== x && types[column] !== 'number') ?? ''
+    return {
+      ...createInitialChartConfiguration(),
+      chartType: 'line',
+      xColumn: x,
+      valueColumn: numeric,
+      groupColumn: nonNumeric,
+      aggregation: nonNumeric ? (numericColumns.length ? 'mean' : 'count') : 'none',
+      title: suggestChartTitle('line', numeric || 'Värden', x),
+      titleCustomized: false,
+      subtitle: name ? `Sammanställning från ${name.replace(/\.[^.]+$/, '')}` : '',
+      xLabel: x,
+      yLabel: numeric,
+    }
+  }
+
   const setNewDataset = (next: Dataset, name?: string) => {
     setDataset(next)
-    setSeriesPopup(null)
-    setTitlePopup(null)
-    setEditingText(null)
     const types = inferColumnTypes(next)
     setColumnTypes(types)
-    const likelyTime = next.columns.find((column) => /år|year|datum|date/i.test(column))
-    const x = likelyTime ?? next.columns.find((column) => types[column] !== 'number') ?? next.columns[0] ?? ''
-    const numericColumns = next.columns.filter((column) => types[column] === 'number' && column !== x)
-    const numeric = numericColumns[0] ?? next.columns.find((column) => types[column] === 'number') ?? next.columns[0]
-    const nonNumeric = next.columns.find((column) => column !== numeric && column !== x && types[column] !== 'number')
-    setXColumn(x)
-    setValueColumn(numeric ?? '')
-    setGroupColumn(nonNumeric ?? '')
-    setAggregation(numericColumns.length ? 'mean' : 'count')
-    setChartType('line')
-    setTitle(suggestChartTitle('line', numeric ?? 'Värden', x))
-    setTitleCustomized(false)
-    setSubtitle(name ? `Sammanställning från ${name.replace(/\.[^.]+$/, '')}` : '')
-    setShowValueLabels(false)
-    setApplyAllLabels(false)
-    setSeriesStyles({})
-    setSelectedSeries('')
-    setAppearanceTab('overview')
-    setXLabel(x)
-    setYLabel(numeric ?? '')
-    setHistogramXLabel(null)
-    setHistogramYLabel(null)
-    setBoxXLabel(null)
-    setYMinimum('')
-    setYMaximum('')
-    setYLimits([null, null])
-    setAxisError('')
-    setError('')
+    setColumnFilters({})
+    const id = createChartId()
+    const config = createDatasetChartConfiguration(next, name)
+    setChartTabs([{ id, name: 'Figur 1', config }])
+    setActiveChartId(id)
+    setRenamingChartId(null)
+    applyChartConfiguration(config)
+    setActiveTab('data')
+  }
+
+  const switchChart = (id: string) => {
+    if (id === activeChartId) return
+    const next = chartTabs.find((tab) => tab.id === id)
+    if (!next) return
+    const currentConfig = captureChartConfiguration()
+    setChartTabs((current) => current.map((tab) =>
+      tab.id === activeChartId ? { ...tab, config: currentConfig } : tab,
+    ))
+    setActiveChartId(id)
+    applyChartConfiguration(next.config)
+  }
+
+  const addChart = () => {
+    if (!dataset) return
+    const id = createChartId()
+    const config = createDatasetChartConfiguration(dataset)
+    const currentConfig = captureChartConfiguration()
+    const next: ChartTab = { id, name: `Figur ${chartTabs.length + 1}`, config }
+    setChartTabs((current) => [
+      ...current.map((tab) => tab.id === activeChartId ? { ...tab, config: currentConfig } : tab),
+      next,
+    ])
+    setActiveChartId(id)
+    applyChartConfiguration(config)
     setActiveTab('chart')
+  }
+
+  const duplicateChart = (sourceId: string) => {
+    const source = chartTabs.find((tab) => tab.id === sourceId)
+    if (!source) return
+    const currentConfig = captureChartConfiguration()
+    const config = cloneChartConfiguration(sourceId === activeChartId ? currentConfig : source.config)
+    const id = createChartId()
+    const next: ChartTab = { id, name: `${source.name} kopia`, config }
+    setChartTabs((current) => [
+      ...current.map((tab) => tab.id === activeChartId ? { ...tab, config: currentConfig } : tab),
+      next,
+    ])
+    setActiveChartId(id)
+    applyChartConfiguration(config)
+    setActiveTab('chart')
+  }
+
+  const beginChartRename = (tab: ChartTab) => {
+    setChartNameDraft(tab.name)
+    setRenamingChartId(tab.id)
+  }
+
+  const finishChartRename = (id: string) => {
+    const name = chartNameDraft.trim() || chartTabs.find((tab) => tab.id === id)?.name || 'Figur'
+    setChartTabs((current) => current.map((tab) => tab.id === id ? { ...tab, name } : tab))
+    setRenamingChartId(null)
   }
 
   const openStudio = (withDemo = false) => {
@@ -500,6 +886,9 @@ function App() {
     const converted = convertColumn(dataset, column, type)
     setDataset(converted)
     setColumnTypes((current) => ({ ...current, [column]: type }))
+    setColumnFilters((current) => Object.fromEntries(
+      Object.entries(current).filter(([filteredColumn]) => filteredColumn !== column),
+    ))
     if (column === valueColumn && type !== 'number') {
       const alternative = dataset.columns.find(
         (item) => item !== column && columnTypes[item] === 'number',
@@ -517,6 +906,15 @@ function App() {
     )
   }
 
+  const updateColumnFilter = (column: string, selectedKeys: string[] | undefined) => {
+    setColumnFilters((current) => {
+      const next = { ...current }
+      if (selectedKeys === undefined) delete next[column]
+      else next[column] = selectedKeys
+      return next
+    })
+  }
+
   const selectChartType = (nextChartType: ChartType) => {
     setChartType(nextChartType)
     setSeriesPopup(null)
@@ -524,25 +922,83 @@ function App() {
     if (!titleCustomized) setTitle(suggestChartTitle(nextChartType, valueColumn, xColumn))
   }
 
+  const filteredRows = useMemo(
+    () => dataset ? filterRows(dataset.rows, columnFilters) : EMPTY_ROWS,
+    [dataset, columnFilters],
+  )
+  const columnFilterOptions = useMemo<Record<string, ColumnFilterOption[]>>(() => {
+    if (!dataset) return {}
+    const result: Record<string, ColumnFilterOption[]> = {}
+    for (const column of dataset.columns) {
+      const counts = new Map<string, ColumnFilterOption>()
+      for (const row of dataset.rows) {
+        const value: CellValue = row[column] ?? null
+        const key = valueFilterKey(value)
+        const option = counts.get(key)
+        if (option) option.count += 1
+        else counts.set(key, {
+          key,
+          label: value === null ? '(Tomma värden)' : String(value),
+          count: 1,
+        })
+      }
+      result[column] = [...counts.values()].sort((left, right) => {
+        if (left.key === valueFilterKey(null)) return -1
+        if (right.key === valueFilterKey(null)) return 1
+        if (columnTypes[column] === 'number') {
+          const leftNumber = Number(String(left.label).replace(',', '.'))
+          const rightNumber = Number(String(right.label).replace(',', '.'))
+          if (Number.isFinite(leftNumber) && Number.isFinite(rightNumber)) return leftNumber - rightNumber
+        }
+        return left.label.localeCompare(right.label, 'sv', { numeric: true, sensitivity: 'base' })
+      })
+    }
+    return result
+  }, [dataset, columnTypes])
+  const activeColumnFilterCount = Object.keys(columnFilters).length
+
   const analyzedRows = useMemo(() => {
     if (!dataset || !xColumn || !valueColumn) return []
-    return aggregateRows(dataset.rows, xColumn, valueColumn, groupColumn, aggregation)
-  }, [dataset, xColumn, valueColumn, groupColumn, aggregation])
+    return aggregateRows(filteredRows, xColumn, valueColumn, groupColumn, aggregation)
+  }, [dataset, filteredRows, xColumn, valueColumn, groupColumn, aggregation])
 
   const numericColumns = dataset?.columns.filter((column) => columnTypes[column] === 'number') ?? []
-  const numericValueOptions = numericColumns.filter((column) => chartType === 'histogram' || chartType === 'box' || column !== xColumn)
   const availableValueOptions = aggregation === 'count' || !numericColumns.length
     ? dataset?.columns ?? []
-    : numericValueOptions.length
-      ? numericValueOptions
-      : numericColumns
-  const distinctValueOptions = chartType === 'histogram' || chartType === 'box'
-    ? availableValueOptions
-    : availableValueOptions.filter((column) => column !== xColumn)
+    : numericColumns
+  const distinctValueOptions = availableValueOptions.filter((column) => column !== xColumn)
   const valueOptions = distinctValueOptions.length ? distinctValueOptions : availableValueOptions
+  const continuousX = columnTypes[xColumn] === 'number' || columnTypes[xColumn] === 'date'
+  const timeX = columnTypes[xColumn] === 'date' || /år|year|datum|date/i.test(xColumn)
+  const recommendedCharts = new Set<ChartType>()
+  if (timeX) recommendedCharts.add('line')
+  else if (continuousX) recommendedCharts.add('scatter')
+  else recommendedCharts.add('bar')
+  if (aggregation === 'none' && numericColumns.includes(valueColumn)) {
+    recommendedCharts.add('histogram')
+    recommendedCharts.add('box')
+  }
+  const chartCategories: { label: string; types: ChartType[] }[] = [
+    { label: 'Jämföra kategorier och utveckling', types: ['bar', 'line'] },
+    { label: 'Samband mellan variabler', types: ['scatter'] },
+    { label: 'Fördelningar', types: ['histogram', 'box'] },
+  ]
+  const chartUnavailableReason = (type: ChartType) => {
+    if ((type === 'histogram' || type === 'box') && aggregation !== 'none') return 'Välj Visa alla värden för att använda den här diagramtypen.'
+    if ((type === 'histogram' || type === 'box') && !numericColumns.includes(valueColumn)) return 'Välj en numerisk variabel för att visa en fördelning.'
+    return ''
+  }
   const chartRows = chartType === 'histogram' || chartType === 'box'
-    ? dataset?.rows ?? EMPTY_ROWS
+    ? filteredRows
     : analyzedRows
+  const plottedPointCount = useMemo(
+    () => countPlottableRows(
+      chartRows,
+      valueColumn,
+      chartType === 'histogram' || chartType === 'box' ? undefined : xColumn,
+    ),
+    [chartRows, chartType, valueColumn, xColumn],
+  )
 
   const plotData = useMemo(() => {
     if (!chartRows.length || !dataset || !valueColumn) return []
@@ -1008,8 +1464,10 @@ function App() {
     return <button type="button" className="icon-button title-reset" aria-label={`Återställ ${name} placering`} title={`Återställ ${name} placering`} disabled={kind === 'title' ? !titlePosition : !subtitlePosition} onClick={() => resetTitlePosition(kind)}><RotateCcw size={15} /></button>
   }
 
-  const centerTextButton = (id: string, label: string) =>
+  const centerTextButtons = (id: string, label: string) => <>
     <button type="button" className="icon-button title-reset" aria-label={`Centrera ${label} vågrätt`} title={`Centrera ${label} vågrätt`} onClick={() => centerTexts([id], 'x')}><AlignHorizontalJustifyCenter size={15} /></button>
+    <button type="button" className="icon-button title-reset" aria-label={`Centrera ${label} lodrätt`} title={`Centrera ${label} lodrätt`} onClick={() => centerTexts([id], 'y')}><AlignVerticalJustifyCenter size={15} /></button>
+  </>
 
   const removeTextBox = (id: string) => {
     const key = `box:${id}`
@@ -1024,10 +1482,11 @@ function App() {
         0,
       )
     : 0
+  const rowsForPreview = filteredRows.slice(0, 7)
 
   const exportChart = async () => {
     if (activeTab !== 'chart') {
-      setError('Öppna fliken Visualisera innan du exporterar en figur.')
+      setError('Öppna fliken Diagram innan du exporterar en figur.')
       return
     }
     if (!chartRef.current) {
@@ -1093,7 +1552,7 @@ function App() {
         if (Object.keys(corrections).length) await Plotly.relayout(exportNode, corrections)
         await Plotly.downloadImage(exportNode, {
           format: 'png',
-          filename: 'dataanalyzer-diagram',
+          filename: chartFilename(activeChart?.name ?? 'Figur 1'),
           width: 1400,
           height: 900,
           scale: 2,
@@ -1110,28 +1569,33 @@ function App() {
 
   const exportData = () => {
     if (!dataset) return
-    const columns = aggregation === 'none'
-      ? dataset.columns
-      : [...new Set([xColumn, ...(groupColumn ? [groupColumn] : []), valueColumn])]
-    const exportDataset: Dataset = {
-      columns,
-      rows: aggregation === 'none'
-        ? dataset.rows
+    try {
+      const columns = aggregation === 'none'
+        ? dataset.columns
+        : [...new Set([xColumn, ...(groupColumn ? [groupColumn] : []), valueColumn])]
+      const exportRows = aggregation === 'none'
+        ? filteredRows
         : analyzedRows.map((row) =>
             Object.fromEntries(columns.map((column) => [column, row[column] ?? null])) as DataRow,
-          ),
+          )
+      const buffer = createXlsx({ columns, rows: exportRows })
+      const blobBytes = new Uint8Array(buffer.byteLength)
+      blobBytes.set(buffer)
+      const blob = new Blob([blobBytes.buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'dataanalyzer-data.xlsx'
+      document.body.append(link)
+      link.click()
+      window.setTimeout(() => {
+        link.remove()
+        URL.revokeObjectURL(url)
+      }, 1000)
+    } catch (reason) {
+      console.error('Excel-filen kunde inte skapas:', reason)
+      setError('Excel-filen kunde inte skapas. Försök igen.')
     }
-    const blob = new Blob([toCsv(exportDataset)], { type: 'text/csv;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = 'dataanalyzer-data.csv'
-    document.body.append(link)
-    link.click()
-    window.setTimeout(() => {
-      link.remove()
-      URL.revokeObjectURL(url)
-    }, 1000)
   }
 
   const saveImage = (event: ChangeEvent<HTMLInputElement>) => {
@@ -1162,38 +1626,39 @@ function App() {
     reader.readAsDataURL(file)
   }
 
-  const rowsForPreview = dataset?.rows.slice(0, 7) ?? []
 
   return (
     <div className="app-shell">
-      <header className="site-header">
-        <button className="brand" onClick={() => setScreen('home')} aria-label="DataAnalyzer startsida">
-          <span className="brand-mark"><BarChart3 size={19} strokeWidth={2.2} /></span>
-          <span>data<span className="brand-light">analyzer</span></span>
-        </button>
-        <div className="header-actions">
-          <button className="button button-dark header-cta" onClick={() => openStudio()}>
-            Öppna verktyget <ArrowRight size={16} />
+      {screen === 'home' && (
+        <header className="site-header">
+          <button className="brand" onClick={() => setScreen('home')} aria-label="DataAnalyzer startsida">
+            <span className="brand-mark"><BarChart3 size={19} strokeWidth={2.2} /></span>
+            <span>data<span className="brand-light">analyzer</span></span>
           </button>
-        </div>
-      </header>
+          <div className="header-actions">
+            <button className="button button-dark header-cta" onClick={() => openStudio()}>
+              Öppna verktyget <ArrowRight size={16} />
+            </button>
+          </div>
+        </header>
+      )}
 
       {screen === 'home' ? (
         <main className="home-page">
           <section className="hero-section">
             <div className="hero-copy">
-              <div className="eyebrow"><span className="eyebrow-dot" /> ANALYSERA MED TYDLIGHET</div>
+              <div className="eyebrow"><span className="eyebrow-dot" /> ANALYSERA. VISUALISERA. FÖRSTÅ.</div>
               <h1>Från rå data<br />till <span>klara insikter.</span></h1>
-              <p className="hero-lead">Gör data begriplig. Importera din tabell, hitta mönstren och skapa diagram som berättar historien — utan att skriva en rad kod.</p>
+              <p className="hero-lead">Gör data begriplig. Importera dina data, hitta mönstren och skapa diagram som berättar historien — snabbt och enkelt.</p>
               <div className="hero-buttons">
                 <button className="button button-dark button-large" onClick={() => openStudio()}>
                   Börja analysera <ArrowRight size={17} />
                 </button>
                 <button className="button button-quiet button-large" onClick={() => openStudio(true)}>
-                  Prova med exempeldatan
+                  Prova med exempeldata
                 </button>
               </div>
-              <div className="privacy-note"><Check size={15} /> Dina filer stannar i din webbläsare</div>
+              <div className="privacy-note"><Check size={15} /> Dina filer lagras inte.</div>
             </div>
             <div className="hero-visual">
               <div className="chart-window">
@@ -1203,8 +1668,8 @@ function App() {
                   <button aria-label="Diagraminställningar"><Settings2 size={15} /></button>
                 </div>
                 <div className="preview-chart">
-                  <div className="preview-title">Nöjdhet över tid <span>↗</span></div>
-                  <div className="preview-subtitle">Genomsnittligt resultat per år</div>
+                  <div className="preview-title">Arbetstrivsel över tid <span>↗</span></div>
+                  <div className="preview-subtitle">Genomsnittlig arbetstrivsel per år</div>
                   <svg viewBox="0 0 500 230" role="img" aria-label="Exempel på linjediagram med resultat som ökar över tid">
                     <line x1="42" y1="35" x2="42" y2="188" className="chart-axis" />
                     <line x1="42" y1="188" x2="470" y2="188" className="chart-axis" />
@@ -1220,40 +1685,30 @@ function App() {
                   </svg>
                   <div className="chart-legend"><span><i className="legend-a" /> Kvinnor</span><span><i className="legend-b" /> Män</span></div>
                 </div>
-                <div className="floating-stat"><span className="stat-icon"><Sparkles size={16} /></span><span><b>+14%</b><small>förbättring över tid</small></span></div>
-                <div className="floating-file"><span className="file-icon"><FileSpreadsheet size={16} /></span><span><b>resultat.xlsx</b><small>100 rader · 5 kolumner</small></span><Check size={15} /></div>
+                <div className="floating-file"><span className="file-icon"><FileSpreadsheet size={16} /></span><span><b>resultat.xlsx</b><small>500 rader · 6 kolumner</small></span><Check size={15} /></div>
               </div>
               <div className="hero-orbit orbit-one" /><div className="hero-orbit orbit-two" />
             </div>
           </section>
 
-          <section className="trust-strip">
-            <span>ENKLARE ANALYS, STEG FÖR STEG</span>
-            <div><FileUp size={16} /> Importera</div><ArrowRight size={14} className="strip-arrow" />
-            <div><ListFilter size={16} /> Sammanställ</div><ArrowRight size={14} className="strip-arrow" />
-            <div><BarChart3 size={16} /> Visualisera</div><ArrowRight size={14} className="strip-arrow" />
-            <div><ArrowDownToLine size={16} /> Exportera</div>
-          </section>
-
           <section className="process-section">
             <div className="section-heading">
-              <div><div className="eyebrow">ETT TYDLIGT ARBETSFLÖDE</div><h2>Från första fil till färdig figur.</h2></div>
-              <p>Du behöver inte kunna statistik. DataAnalyzer hjälper dig göra rätt saker, i rätt ordning.</p>
+              <div><div className="eyebrow">ETT TYDLIGT ARBETSFLÖDE</div><h2>Vägen till nya insikter.</h2></div>
             </div>
             <div className="process-grid">
-              <article className="process-card"><span className="step-number">01</span><div className="process-icon mint"><Upload size={20} /></div><h3>Ta in din data</h3><p>Importera en Excel- eller CSV-fil, klistra in en tabell eller börja med ett exempel.</p><span className="process-tag">XLSX · CSV · MANUELLT</span></article>
-              <article className="process-card"><span className="step-number">02</span><div className="process-icon sand"><ListFilter size={20} /></div><h3>Sammanfatta enkelt</h3><p>Välj vad du vill jämföra och låt verktyget räkna genomsnitt, antal eller andra vanliga mått.</p><span className="process-tag">JÄMFÖR · SAMMANFATTA</span></article>
-              <article className="process-card"><span className="step-number">03</span><div className="process-icon blue"><BarChart3 size={20} /></div><h3>Visa det visuellt</h3><p>Välj diagramtyp och finjustera färger, rubriker och etiketter tills det känns rätt.</p><span className="process-tag">DIAGRAM · FORMGE</span></article>
-              <article className="process-card"><span className="step-number">04</span><div className="process-icon rose"><ArrowDownToLine size={20} /></div><h3>Dela resultatet</h3><p>Exportera figuren som bild eller hämta den sammanställda datan som CSV.</p><span className="process-tag">PNG · CSV</span></article>
+              <article className="process-card"><span className="step-number">01</span><div className="process-icon mint"><Upload size={20} /></div><h3>Importera dina data</h3><p>Importera en Excel- eller CSV-fil, klistra in en tabell eller ange värden manuellt.</p></article>
+              <article className="process-card"><span className="step-number">02</span><div className="process-icon sand"><ListFilter size={20} /></div><h3>Aggregera dina data</h3><p>Sammanställ dina data utifrån vad du vill undersöka och låt verktyget skapa de mått du behöver.</p></article>
+              <article className="process-card"><span className="step-number">03</span><div className="process-icon blue"><BarChart3 size={20} /></div><h3>Visualisera</h3><p>Utforska dina data och visualisera dem i diagram efter din egen smak.</p></article>
+              <article className="process-card"><span className="step-number">04</span><div className="process-icon rose"><ArrowDownToLine size={20} /></div><h3>Exportera resultatet</h3><p>Exportera diagrammen som bild eller hämta den sammanställda datan som Excel-fil.</p></article>
             </div>
           </section>
 
           <section className="home-cta">
             <div className="cta-pattern" />
-            <div className="cta-copy"><div className="eyebrow light-eyebrow">REDO ATT BÖRJA?</div><h2>Din data har något att berätta.</h2><p>Skapa en tydlig figur att spara till din presentation.</p></div>
+            <div className="cta-copy"><div className="eyebrow light-eyebrow">REDO ATT BÖRJA?</div><h2>Alla data har någonting att berätta.</h2><p>Utforska dina data och visualisera dina insikter.</p></div>
             <button className="button button-light button-large" onClick={() => openStudio()}>Öppna verktyget <ArrowRight size={17} /></button>
           </section>
-          <footer className="site-footer"><button className="brand footer-brand" onClick={() => setScreen('home')}><span className="brand-mark"><BarChart3 size={17} /></span><span>data<span className="brand-light">analyzer</span></span></button><span>En enkel arbetsyta för dina data.</span><span>Byggd för tydlighet <span className="footer-spark">✳</span></span></footer>
+          <footer className="site-footer"><button className="brand footer-brand" onClick={() => setScreen('home')}><span className="brand-mark"><BarChart3 size={17} /></span><span>data<span className="brand-light">analyzer</span></span></button><span>En arbetsyta för dina data.</span><span>Byggd för att göra dataanalys enklare. <span className="footer-spark">✳</span></span></footer>
         </main>
       ) : (
         <main className="studio-page">
@@ -1281,84 +1736,114 @@ function App() {
               </div>
               <div className="input-alternatives">
                 <button className="alternative-card" onClick={openManualEntry}><span className="alternative-icon"><Plus size={19} /></span><span><b>Ange data manuellt</b><small>Skriv eller klistra in i celler</small></span><ArrowRight size={17} /></button>
-                <button className="alternative-card" onClick={() => setNewDataset(demoDataset)}><span className="alternative-icon sample"><Sparkles size={18} /></span><span><b>Prova med exempeldatan</b><small>Utforska verktyget med ett exempel</small></span><ArrowRight size={17} /></button>
+                <button className="alternative-card" onClick={() => setNewDataset(demoDataset)}><span className="alternative-icon sample"><Sparkles size={18} /></span><span><b>Prova med exempeldata</b><small>Utforska verktyget med ett exempel</small></span><ArrowRight size={17} /></button>
               </div>
               <p className="local-note"><CircleHelp size={15} /> Dina filer läses lokalt och skickas inte till någon server.</p>
             </section>
           ) : (
             <div className="workspace">
               <aside className="control-panel">
-                <div className="panel-heading"><div><div className="eyebrow">ANALYSVERKTYG</div><h2>Bygg din figur</h2></div><button className="icon-button" onClick={() => setDataset(null)} aria-label="Stäng dataset"><X size={17} /></button></div>
-                <div className="dataset-chip"><span><Database size={16} /></span><div><b>{dataset.rows.length} rader</b><small>{dataset.columns.length} kolumner · {missingCellCount} saknade värden</small></div><Check size={15} className="chip-check" /></div>
+                <div className="panel-heading"><div><div className="eyebrow">ANALYSVERKTYG</div><h2>Analysera och visualisera</h2></div><button className="icon-button" onClick={() => setDataset(null)} aria-label="Stäng dataset"><X size={17} /></button></div>
+                <div className="dataset-chip"><span><Database size={16} /></span><div><b>{filteredRows.length === dataset.rows.length ? `${dataset.rows.length} rader` : `${filteredRows.length} av ${dataset.rows.length} rader`}</b><small>{dataset.columns.length} kolumner · {missingCellCount} saknade värden</small></div><Check size={15} className="chip-check" /></div>
                 <div className="step-tabs">
                   <button className={activeTab === 'data' ? 'step-tab active' : 'step-tab'} onClick={() => setActiveTab('data')}><span>1</span> Data</button>
-                  <button className={activeTab === 'chart' ? 'step-tab active' : 'step-tab'} onClick={() => setActiveTab('chart')}><span>2</span> Visualisera</button>
+                  <button className={activeTab === 'chart' ? 'step-tab active' : 'step-tab'} onClick={() => setActiveTab('chart')}><span>2</span> Diagram</button>
                 </div>
 
                 {activeTab === 'data' ? (
                   <div className="panel-section">
-                    <div className="field-section-title"><span>Variabler</span><span className="muted-count">{dataset.columns.length}</span></div>
-                    <p className="field-help">Kontrollera att varje kolumn har rätt typ. Det hjälper oss att föreslå passande diagram.</p>
-                    <div className="column-type-list">
-                      {dataset.columns.map((column) => (
-                        <label className="column-type-row" key={column}>
-                          <span className="column-name"><span className={`type-dot ${columnTypes[column]}`} />{column}</span>
-                          <select value={columnTypes[column] ?? 'text'} onChange={(event) => updateColumnType(column, event.target.value as ColumnType)} aria-label={`Datatyp för ${column}`}>
-                            <option value="text">Text / kategori</option><option value="number">Tal</option><option value="date">Datum</option>
-                          </select>
-                        </label>
-                      ))}
-                    </div>
-                    <div className="panel-divider" />
+                    <div className="field-section-title"><span>1. Granska data</span></div>
+                    <p className="field-help">Förhandsgranska tabellen och ändra en kolumntyp direkt i dess rubrik.</p>
                     <button className="button button-outline full-width" onClick={() => fileInput.current?.click()}><FileUp size={16} /> Byt dataset</button>
                   </div>
                 ) : (
                   <>
                     <div className="panel-section">
-                      <div className="field-section-title"><span>1. Välj diagram</span></div>
-                      <div className="chart-type-grid">
-                        {chartOptions.map(({ value, label, icon: Icon }) => (
-                          <button key={value} className={chartType === value ? 'chart-type active' : 'chart-type'} onClick={() => selectChartType(value)} disabled={(value === 'histogram' || value === 'box') && !numericColumns.length}>
-                            <Icon size={value === 'scatter' ? 12 : 17} fill={value === 'scatter' ? 'currentColor' : 'none'} /><span>{label}</span>
-                          </button>
-                        ))}
-                      </div>
-                      <p className="field-help chart-type-help">
-                        {chartType === 'line' && 'Bra för att visa hur något förändras över tid.'}
-                        {chartType === 'bar' && 'Bra för att jämföra olika grupper eller kategorier.'}
-                        {chartType === 'scatter' && 'Visar hur två värden hänger ihop.'}
-                        {chartType === 'histogram' && 'Visar hur ofta olika värden förekommer.'}
-                        {chartType === 'box' && 'Visar spridningen och mittenvärdet i dina data.'}
-                      </p>
-                    </div>
-                    <div className="panel-divider" />
-                    <div className="panel-section">
-                      <div className="field-section-title"><span>2. Välj data</span><span className="hint-pill">enkelt</span></div>
-                      {chartType !== 'histogram' && chartType !== 'box' && (
-                        <label className="field-label">Visa längs den vågräta axeln<select value={xColumn} onChange={(event) => {
-                          const nextX = event.target.value
-                          setXColumn(nextX)
-                          setXLabel(nextX)
-                          if (!titleCustomized) setTitle(suggestChartTitle(chartType, valueColumn, nextX))
-                          if (nextX === groupColumn) setGroupColumn('')
-                          if (nextX === valueColumn && valueOptions.find((column) => column !== nextX)) setValueColumn(valueOptions.find((column) => column !== nextX) ?? valueColumn)
-                        }}>{dataset.columns.filter((column) => column !== valueColumn || dataset.columns.length === 1).map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
-                      )}
-                      <label className="field-label">{chartType === 'histogram' || chartType === 'box' ? 'Värde att visa' : 'Värde att mäta'}<select value={valueColumn} onChange={(event) => {
+                      <div className="field-section-title"><span>1. Välj variabler och sammanfattning</span></div>
+                      <p className="field-help">Diagrammet uppdateras direkt när du ändrar dina val.</p>
+                      <label className="field-label">Visa längs den vågräta axeln<select value={xColumn} onChange={(event) => {
+                        const nextX = event.target.value
+                        setXColumn(nextX)
+                        setXLabel(nextX)
+                        if (!titleCustomized) setTitle(suggestChartTitle(chartType, valueColumn, nextX))
+                        if (nextX === groupColumn) {
+                          setGroupColumn('')
+                          setAggregation('none')
+                        }
+                        if (nextX === valueColumn && valueOptions.find((column) => column !== nextX)) setValueColumn(valueOptions.find((column) => column !== nextX) ?? valueColumn)
+                      }}>{dataset.columns.filter((column) => column !== valueColumn || dataset.columns.length === 1).map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
+                      <label className="field-label">Värde att mäta<select value={valueColumn} onChange={(event) => {
                         const nextValue = event.target.value
                         setValueColumn(nextValue)
                         setYLabel(nextValue)
                         if (!titleCustomized) setTitle(suggestChartTitle(chartType, nextValue, xColumn))
-                        if (nextValue === groupColumn) setGroupColumn('')
+                        if (nextValue === groupColumn) {
+                          setGroupColumn('')
+                          setAggregation('none')
+                        }
                       }}>{valueOptions.map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
-                      <label className="field-label">Dela upp efter <span className="optional">valfritt</span><select value={groupColumn} onChange={(event) => { setGroupColumn(event.target.value); setSelectedSeries(''); setSeriesStyles({}) }}><option value="">Ingen uppdelning</option>{dataset.columns.filter((column) => column !== xColumn && column !== valueColumn).map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
-                      {chartType !== 'histogram' && chartType !== 'box' && (
-                        <label className="field-label">Hur ska värden sammanfattas?<select value={aggregation} onChange={(event) => {
-                          const nextAggregation = event.target.value as Aggregation
-                          setAggregation(nextAggregation)
-                          if (nextAggregation !== 'count' && !numericColumns.includes(valueColumn) && numericColumns[0]) setValueColumn(numericColumns[0])
-                        }}>{aggregations.filter((item) => numericColumns.length || item.value === 'none' || item.value === 'count').map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select><small className="field-hint">{aggregationHelp[aggregation]}</small></label>
-                      )}
+                      <label className="field-label">Dela upp efter <span className="optional">valfritt</span><select value={groupColumn} onChange={(event) => {
+                        const nextGroup = event.target.value
+                        setGroupColumn(nextGroup)
+                        setSelectedSeries('')
+                        setSeriesStyles({})
+                        setAggregation((current) => {
+                          if (!nextGroup) return 'none'
+                          if (current === 'none') return numericColumns.length ? 'mean' : 'count'
+                          return current
+                        })
+                      }}><option value="">Ingen uppdelning</option>{dataset.columns.filter((column) => column !== xColumn && column !== valueColumn).map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
+                      {groupColumn ? <label className="field-label">Hur ska värden sammanfattas?<select value={aggregation} onChange={(event) => {
+                        const nextAggregation = event.target.value as Aggregation
+                        setAggregation(nextAggregation)
+                        if (nextAggregation !== 'count' && !numericColumns.includes(valueColumn) && numericColumns[0]) setValueColumn(numericColumns[0])
+                        if (nextAggregation !== 'none' && (chartType === 'histogram' || chartType === 'box')) {
+                          setChartType('bar')
+                          if (!titleCustomized) setTitle(suggestChartTitle('bar', valueColumn, xColumn))
+                        }
+                      }}>{aggregations.filter((item) => numericColumns.length || item.value === 'none' || item.value === 'count').map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select><small className="field-hint">{aggregationHelp[aggregation]}</small></label> : <p className="field-help aggregation-note">Alla rader visas. Välj en grupperingsvariabel för att sammanfatta värden.</p>}
+                    </div>
+                    <div className="panel-divider" />
+                    <div className="panel-section chart-selection">
+                      <div className="field-section-title"><span>2. Välj figur</span></div>
+                      <p className="field-help">Rekommendationer och tillgängliga diagram anpassas efter dina analysval.</p>
+                      {chartCategories.map((category) => (
+                        <section className="chart-category" key={category.label}>
+                          <div className="chart-category-title">{category.label}</div>
+                          <div className="chart-type-grid">
+                            {category.types.map((value) => {
+                              const option = chartOptions.find((item) => item.value === value)
+                              if (!option) return null
+                              const { label, icon: Icon } = option
+                              const unavailableReason = chartUnavailableReason(value)
+                              const warning = value === 'scatter' && !continuousX ? 'Punktdiagram passar bäst med tal eller datum på x-axeln.' : ''
+                              const description = value === 'bar'
+                                ? 'Jämför kategorier eller grupper.'
+                                : value === 'line'
+                                  ? 'Visa utveckling längs en ordnad x-axel.'
+                                  : value === 'scatter'
+                                    ? warning || 'Visa samband mellan numeriska variabler.'
+                                    : value === 'histogram'
+                                      ? 'Visa hur ofta olika värden förekommer.'
+                                      : 'Jämför spridning mellan grupper.'
+                              return <button key={value} className={chartType === value ? 'chart-type active' : 'chart-type'} aria-pressed={chartType === value} onClick={() => selectChartType(value)} disabled={Boolean(unavailableReason)} title={unavailableReason || description}>
+                                <Icon size={value === 'scatter' ? 12 : 17} fill={value === 'scatter' ? 'currentColor' : 'none'} />
+                                <span>{label}</span>
+                                {recommendedCharts.has(value) && <small className="chart-recommendation">Rekommenderas</small>}
+                                {unavailableReason && <small className="chart-unavailable">{unavailableReason}</small>}
+                                {!unavailableReason && warning && <small className="chart-unavailable">{warning}</small>}
+                              </button>
+                            })}
+                          </div>
+                        </section>
+                      ))}
+                      <p className="field-help chart-type-help">
+                        {chartType === 'line' && 'Bra för att visa hur något förändras över tid eller mellan ordnade värden.'}
+                        {chartType === 'bar' && 'Bra för att jämföra olika grupper eller kategorier.'}
+                        {chartType === 'scatter' && 'Visar hur två numeriska variabler hänger ihop.'}
+                        {chartType === 'histogram' && 'Visar hur ofta olika värden förekommer.'}
+                        {chartType === 'box' && 'Visar spridningen och mittenvärdet i dina data.'}
+                      </p>
                     </div>
                   </>
                 )}
@@ -1366,16 +1851,12 @@ function App() {
 
               <section className="results-panel">
                 <div className="results-heading">
-                  <div><div className="eyebrow">{activeTab === 'chart' ? 'DIN VISUALISERING' : 'FÖRHANDSVISNING'}</div><h1>{activeTab === 'chart' ? title || 'Din visualisering' : 'Granska din data'}</h1></div>
-                  <div className="result-actions">
-                    <button className="button button-outline button-small" onClick={exportData}><ArrowDownToLine size={15} /> CSV</button>
-                    <button className="button button-dark button-small" onClick={() => void exportChart()} disabled={activeTab !== 'chart'}><ArrowDownToLine size={15} /> PNG</button>
-                  </div>
+                  <div><div className="eyebrow">{activeTab === 'chart' ? 'DIN VISUALISERING' : 'FÖRHANDSGRANSKA DATA'}</div><h1>{activeTab === 'chart' ? title || 'Din visualisering' : 'Datatabell'}</h1></div>
+                  {activeTab === 'data' && <button className="button button-dark button-small table-next-step" aria-label="Gå vidare till diagram" onClick={() => setActiveTab('chart')}>Nästa steg <ArrowRight size={14} /></button>}
                 </div>
                 {error && <div className="error-banner" role="alert"><CircleHelp size={16} />{error}<button onClick={() => setError('')} aria-label="Stäng felmeddelande"><X size={15} /></button></div>}
                 {activeTab === 'chart' ? (
-                  <>
-                    <div className="chart-editor">
+                <div className="chart-editor">
                     <div className="chart-preview">
                     <div ref={chartCardRef} className={titleMargin > 84 ? 'chart-card chart-card-large-title' : 'chart-card'} onPointerDownCapture={startTextDrag} onClickCapture={(event) => {
                       if (suppressChartClick.current) {
@@ -1472,7 +1953,7 @@ function App() {
                           <div className="series-popover-heading">
                             <strong>{titlePopup.kind === 'title' ? 'Rubrik' : 'Underrubrik'}</strong>
                             <div className="title-popover-actions">
-                              {centerTextButton(titlePopup.kind, titlePopup.kind === 'title' ? 'rubrik' : 'underrubrik')}
+                              {centerTextButtons(titlePopup.kind, titlePopup.kind === 'title' ? 'rubrik' : 'underrubrik')}
                               {titleResetButton(titlePopup.kind)}
                               <button className="icon-button" onClick={() => setTitlePopup(null)} aria-label="Stäng rubrikrutan"><X size={15} /></button>
                             </div>
@@ -1481,8 +1962,51 @@ function App() {
                         </section>
                       )}
                     </div>
-                    <div className="chart-meta"><span><span className="meta-dot" /> Uppdateras när du ändrar inställningar</span><span>{analyzedRows.length} datapunkter</span></div>
+                    <div className="chart-meta"><span><span className="meta-dot" /> Uppdateras när du ändrar inställningar</span><span>{plottedPointCount} {plottedPointCount === 1 ? 'datapunkt' : 'datapunkter'}</span></div>
                     <div className="insight-tip"><span className="tip-icon"><MousePointer2 size={16} /></span><p>Klicka på en grupp eller rubrik i figuren för att ändra utseendet. Dubbelklicka på en rubrik för att ändra texten.</p></div>
+                    <div className="chart-tabs" aria-label="Figurflikar">
+                      <button className="chart-tab-add" type="button" aria-label="Lägg till figur" title="Lägg till figur" onClick={addChart}><Plus size={16} /></button>
+                      {chartTabs.map((tab) => (
+                        <div className={`chart-tab-item${tab.id === activeChartId ? ' active' : ''}`} key={tab.id}>
+                          {renamingChartId === tab.id ? (
+                            <input
+                              className="chart-tab-name-input"
+                              aria-label="Namn på figurflik"
+                              autoFocus
+                              value={chartNameDraft}
+                              onChange={(event) => setChartNameDraft(event.target.value)}
+                              onBlur={() => finishChartRename(tab.id)}
+                              onKeyDown={(event) => {
+                                if (event.key === 'Enter') {
+                                  event.preventDefault()
+                                  finishChartRename(tab.id)
+                                }
+                              }}
+                            />
+                          ) : (
+                            <button
+                              className="chart-tab-button"
+                              type="button"
+                              aria-pressed={tab.id === activeChartId}
+                              title="Dubbelklicka för att byta namn"
+                              onClick={() => switchChart(tab.id)}
+                              onDoubleClick={() => beginChartRename(tab)}
+                            >
+                              {tab.name}
+                            </button>
+                          )}
+                          <button
+                            className="chart-tab-duplicate"
+                            type="button"
+                            aria-label={`Duplicera fliken ${tab.name}`}
+                            title="Duplicera figur"
+                            onClick={() => duplicateChart(tab.id)}
+                          >
+                            <Copy size={13} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                     </div>
                     <aside ref={appearanceRef} className="appearance-panel" aria-label="Anpassa figuren">
                       <div className="appearance-heading"><Settings2 size={16} /><div><h2>Anpassa figuren</h2><p>Ändringarna visas direkt</p></div></div>
@@ -1493,9 +2017,9 @@ function App() {
                         <details className="advanced-settings overview-section">
                           <summary>Rubriker <ChevronDown size={14} /></summary>
                           <div className="overview-section-fields">
-                            <div className="title-input-field field-label"><div className="title-input-heading"><label htmlFor="chart-title-input">Rubrik</label><div className="title-popover-actions">{centerTextButton('title', 'rubrik')}{titleResetButton('title')}</div></div><input id="chart-title-input" value={title} onChange={(event) => { setTitle(event.target.value); setTitleCustomized(true) }} /></div>
+                            <div className="title-input-field field-label"><div className="title-input-heading"><label htmlFor="chart-title-input">Rubrik</label><div className="title-popover-actions">{centerTextButtons('title', 'rubrik')}{titleResetButton('title')}</div></div><input id="chart-title-input" value={title} onChange={(event) => { setTitle(event.target.value); setTitleCustomized(true) }} /></div>
                             {renderTitleStyleControls('title')}
-                            <div className="title-input-field field-label"><div className="title-input-heading"><label htmlFor="chart-subtitle-input">Underrubrik</label><div className="title-popover-actions">{centerTextButton('subtitle', 'underrubrik')}{titleResetButton('subtitle')}</div></div><input id="chart-subtitle-input" value={subtitle} onChange={(event) => setSubtitle(event.target.value)} placeholder="Valfri underrubrik" /></div>
+                            <div className="title-input-field field-label"><div className="title-input-heading"><label htmlFor="chart-subtitle-input">Underrubrik</label><div className="title-popover-actions">{centerTextButtons('subtitle', 'underrubrik')}{titleResetButton('subtitle')}</div></div><input id="chart-subtitle-input" value={subtitle} onChange={(event) => setSubtitle(event.target.value)} placeholder="Valfri underrubrik" /></div>
                             {renderTitleStyleControls('subtitle')}
                             <p className="field-help">Dra rubrikerna för att flytta dem eller dubbelklicka för att ändra texten.</p>
                           </div>
@@ -1574,7 +2098,7 @@ function App() {
                         </div>
                         <div className="element-section"><div className="field-section-title">Textrutor</div><p className="field-help">Dra texten för att flytta den eller dubbelklicka för att skriva direkt i figuren.</p><button className="button button-outline button-small" onClick={() => { const id = String(nextElementId.current++); setTextBoxes((current) => [...current, { id, text: 'Skriv din text här', color: '#354940', x: 25, y: 80, size: 16 }]) }}><Plus size={14} /> Lägg till textruta</button>
                           {textBoxes.map((box, index) => <div className="element-item" key={box.id}>
-                            <div className="element-item-heading"><strong>Textruta {index + 1}</strong><div className="title-popover-actions">{centerTextButton(`box:${box.id}`, `textruta ${index + 1}`)}<button className="icon-button" aria-label={`Ta bort textruta ${index + 1}`} onClick={() => removeTextBox(box.id)}><X size={15} /></button></div></div>
+                            <div className="element-item-heading"><strong>Textruta {index + 1}</strong><div className="title-popover-actions">{centerTextButtons(`box:${box.id}`, `textruta ${index + 1}`)}<button className="icon-button" aria-label={`Ta bort textruta ${index + 1}`} onClick={() => removeTextBox(box.id)}><X size={15} /></button></div></div>
                             <label className="field-label">Text för textruta {index + 1}<input value={box.text} onChange={(event) => { const text = event.target.value; setTextBoxes((current) => current.map((item) => item.id === box.id ? { ...item, text } : item)) }} /></label>
                             <ColorField label={`Textfärg för textruta ${index + 1}`} hexLabel={`HEX-kod för textruta ${index + 1}`} value={box.color} onChange={(color) => setTextBoxes((current) => current.map((item) => item.id === box.id ? { ...item, color } : item))} />
                             <PositionControls label={`Textruta ${index + 1}`} x={box.x} y={box.y} size={box.size} minSize={8} maxSize={48} onChange={(update) => updateTextBoxPosition(box, update)} />
@@ -1582,13 +2106,29 @@ function App() {
                         </div>
                       </div>}
                     </aside>
-                    </div>
-                  </>
+                </div>
                 ) : (
                   <div className="table-card">
-                    <div className="table-toolbar"><div><b>Datatabell</b><span>Förhandsvisar {rowsForPreview.length} av {dataset.rows.length} rader</span></div><button className="button button-outline button-small" onClick={openManualEntry}><Plus size={15} /> Ange ny data</button></div>
-                    <div className="table-scroll"><table><thead><tr>{dataset.columns.map((column) => <th key={column}>{column}<span className={`type-pill ${columnTypes[column]}`}>{columnTypes[column] === 'number' ? 'tal' : columnTypes[column] === 'date' ? 'datum' : 'text'}</span></th>)}</tr></thead><tbody>{rowsForPreview.map((row, index) => <tr key={index}>{dataset.columns.map((column) => <td key={column}>{row[column] === null ? <span className="missing-cell">—</span> : String(row[column])}</td>)}</tr>)}</tbody></table></div>
-                    <div className="table-footer"><span>{dataset.rows.length} rader totalt</span><span>Ändra kolumntyp i panelen till vänster</span></div>
+                    <div className="table-toolbar">
+                      <div><b>Datatabell</b><span>{activeColumnFilterCount ? `Visar ${filteredRows.length} av ${dataset.rows.length} rader` : `Förhandsvisar ${rowsForPreview.length} av ${dataset.rows.length} rader`}</span></div>
+                      <div className="table-toolbar-actions">
+                        {activeColumnFilterCount > 0 && <button className="button button-outline button-small" onClick={() => setColumnFilters({})}><RotateCcw size={14} /> Rensa filter</button>}
+                        <button className="button button-outline button-small" onClick={openManualEntry}><Plus size={15} /> Ange ny data</button>
+                      </div>
+                    </div>
+                    <div className="table-scroll">
+                      <table>
+                        <thead><tr>{dataset.columns.map((column) => <th key={column}>
+                          <div className="table-column-heading">
+                            <span className="table-column-name">{column}</span>
+                            <ColumnValueFilter column={column} options={columnFilterOptions[column] ?? []} selectedKeys={columnFilters[column]} onChange={(selectedKeys) => updateColumnFilter(column, selectedKeys)} />
+                          </div>
+                          <select className={`table-type-select type-pill ${columnTypes[column] ?? 'text'}`} aria-label={`Datatyp för ${column}`} value={columnTypes[column] ?? 'text'} onChange={(event) => updateColumnType(column, event.target.value as ColumnType)}><option value="text">Text / kategori</option><option value="number">Tal</option><option value="date">Datum</option></select>
+                        </th>)}</tr></thead>
+                        <tbody>{rowsForPreview.length ? rowsForPreview.map((row, index) => <tr key={index}>{dataset.columns.map((column) => <td key={column}>{row[column] === null ? <span className="missing-cell">—</span> : String(row[column])}</td>)}</tr>) : <tr><td className="table-empty" colSpan={dataset.columns.length}>Inga rader matchar filtren. <button type="button" onClick={() => setColumnFilters({})}>Rensa filter</button></td></tr>}</tbody>
+                      </table>
+                    </div>
+                    <div className="table-footer"><span>{filteredRows.length} rader {activeColumnFilterCount ? 'visas efter filtrering' : 'totalt'}</span></div>
                   </div>
                 )}
                 <div className="privacy-footer"><Check size={15} /> Bearbetas lokalt i din webbläsare <span>·</span> Ingen inloggning behövs</div>

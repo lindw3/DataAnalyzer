@@ -12,7 +12,8 @@ Den här listan beskriver produktarbete efter och utöver den första körbara p
 - [x] Visa antal rader, kolumner och saknade värden.
 - [x] Ändra kolumntyp mellan text, kategori, tal och datum.
 - [x] Gruppera data och beräkna antal, summa, medelvärde och median.
-- [ ] Filtrera rader och hantera saknade eller ogiltiga värden begripligt.
+- [x] Filtrera rader med sökbara värdelistor per kolumn; filtren påverkar analys, diagram och export.
+- [x] Skapa, byt namn på och duplicera flera diagramflikar med separata konfigurationer.
 
 ## Diagram och export
 
@@ -25,7 +26,8 @@ Den här listan beskriver produktarbete efter och utöver den första körbara p
 - [x] Lägg till och placera bilder och textrutor samt ändra figurens bakgrundsfärg.
 - [x] Flytta och storleksändra bilder i figuren, beskära dem och redigera textrutor direkt.
 - [x] Placera värdeetiketter automatiskt och visa alla även när det är trångt.
-- [x] Exportera diagram som PNG och sammanställd data som CSV.
+- [x] Exportera diagram som PNG och sammanställd data som Excel-arbetsbok.
+- [x] Bygga PNG-filnamnet från det aktiva diagramfliknamnet.
 - [ ] Säkerställ att exporten motsvarar diagrammets förhandsvisning.
 
 ## Tillgänglighet och kvalitet

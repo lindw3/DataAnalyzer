@@ -8,9 +8,9 @@ Arbetsflödet är:
 
 1. Importera en CSV- eller Excel-fil, eller mata in data manuellt.
 2. Granska kolumner och ändra datatyper vid behov.
-3. Välja vad som ska jämföras och hur värden ska sammanfattas.
-4. Anpassa diagrammets utseende och texter.
-5. Exportera diagrammet och/eller den bearbetade datan.
+3. Välja vilka variabler som ska analyseras och hur värden ska sammanfattas.
+4. Välja en rekommenderad diagramtyp och anpassa dess utseende.
+5. Exportera diagrammet och/eller den bearbetade datan som Excel-fil.
 
 ## Teknisk inriktning
 
@@ -25,7 +25,8 @@ Arbetsflödet är:
 | Plats | Ansvar |
 | --- | --- |
 | `src/App.tsx` | Startsida, analysverktyg, diagraminställningar och export |
-| `src/data.ts` | Fil- och textimport, typinferens, konvertering, aggregering och CSV-export |
+| `src/data.ts` | Fil- och textimport, typinferens, konvertering och aggregering |
+| `src/exportXlsx.ts` | Skapande av Excel-arbetsbok för exporterad data |
 | `src/ManualGrid.tsx` | Manuell inmatning i celler och inklistring från kalkylblad |
 | `src/demo.ts` | Påhittade exempeldata på individnivå |
 | `src/chartFormatting.ts` | Formatering av värdeetiketter och validering av axelgränser |
@@ -39,25 +40,28 @@ Om gränssnittet växer bör komponenter och datafunktioner delas upp efter ansv
 
 ## Dataflöde
 
-Importerade eller manuellt angivna värden omvandlas till ett gemensamt tabellformat med kolumnnamn och rader. Analysen arbetar på det formatet och producerar en sammanställd tabell. Diagraminställningar hålls åtskilda från datan, så att samma resultat kan visas med olika diagramtyper och utseenden.
+Importerade eller manuellt angivna värden omvandlas till ett gemensamt tabellformat med kolumnnamn och rader. Kolumnrubrikerna i datatabellen har sökbara värdefilter som påverkar både förhandsvisningen, analysen, diagrammen och Excel-exporten. Analysen arbetar på den filtrerade datan och producerar en sammanställd tabell. Diagraminställningar hålls åtskilda från datan, så att samma resultat kan visas med olika diagramtyper och utseenden.
 
-Import, analys och diagram bör hållas separerade. Sammanställningar ska vara begripliga och beskrivas med vardagliga ord i gränssnittet. Lägg i första hand till vanliga beskrivande mått och jämförelser, inte avancerade statistiska test.
+Import, analys och diagram bör hållas separerade. Välj analysvariabler och sammanfattningsmetod innan diagramtyp. Rekommendera figurer efter variabeltyper och visa tydligt när en typ inte fungerar med valen. Sammanställningar ska vara begripliga och beskrivas med vardagliga ord i gränssnittet. Lägg i första hand till vanliga beskrivande mått och jämförelser, inte avancerade statistiska test.
 
 ## Första versionens gränser
 
 - CSV och XLSX är de prioriterade filformaten.
 - SAV/SPSS-import ingår inte förrän ett lämpligt webbläsarbaserat stöd har utvärderats.
 - Analysfunktioner ska ha tydliga val och begripliga etiketter, inte kräva att användaren skriver kod eller kan statistisk terminologi.
+- Förhandsgranskning och datatypskontroll finns på en egen dataflik. Diagramfliken visar variabel- och sammanfattningsval följt av kategoriserade diagramalternativ till vänster, figuren i mitten och utseendeinställningar till höger. Rekommendationer och tillgängliga diagram uppdateras direkt efter analysvalen; datatyper kan ändras från tabellens kolumnrubriker. Sammanfattningsmetod visas bara när en grupperingsvariabel är vald; utan gruppering visas alla rader.
+- Datatabellen har sökbara filter per kolumn med val för att markera eller avmarkera alla synliga sökträffar. Filtren delas av figurflikarna och påverkar all analys och export.
 - Prioritera lättlästa figurer med bra exportkvalitet för presentationer.
 - Excel-import läser det första kalkylbladet; CSV-filer kan också importeras.
-- Manuell inmatning sker i ett cellrutnät med kolumnrubriker. Exempeldatan innehåller 100 påhittade individer.
+- Manuell inmatning sker i ett cellrutnät med kolumnrubriker. Exempeldatan innehåller 100 påhittade personer över fem år, totalt 500 rader. Arbetstrivsel och stress ligger på skalan 0–100 med en måttlig negativ korrelation.
 - Figurens utseende justeras i flikarna Översikt, Grupper och Element. Översikt har utfällbara avsnitt för rubriker, etiketter, y-axel och utseende. Rubrik och underrubrik kan formateras, flyttas i figuren och återställas var för sig. Ett klick öppnar rubrikens formatval och ett dubbelklick låter användaren redigera texten i figuren. Färgerna på värdeetiketter, axelrubriker och axelvärden kan anpassas. Y-axelns gränser tillämpas med Enter eller när ett inmatningsfält lämnas. Färger kan anges med färgväljare eller HEX-kod.
 - Ett klick på en diagramgrupp öppnar en ruta där gruppens utseende kan ändras.
 - Värdeetiketter kan visa tal, procentvärden eller andelar omräknade till procent med valfritt antal decimaler.
 - Under Grupper kan den valda gruppens etikettinställningar tillämpas på alla grupper. När valet är aktivt gäller efterföljande ändringar alla grupper, utan att färg eller linjetyp ändras.
 - Värdeetiketter placeras automatiskt för att undvika varandra och figurens staplar och linjer. För två närliggande linjer placeras etiketter helst på linjernas utsidor. Om utrymmet inte räcker visas alla etiketter ändå och de kan överlappa.
-- Under Element kan bilder (PNG, JPG och WebP) och textrutor läggas till, placeras och tas bort. Bilder kan dras, storleksändras med kanterna och beskäras; beskärningen kan återställas. Textrutor kan dras, få en egen färg och redigeras med dubbelklick. Bakgrundsfärgen kan ändras. Figuren exporteras som PNG och tabellen som CSV.
+- Under Element kan bilder (PNG, JPG och WebP) och textrutor läggas till, placeras och tas bort. Bilder kan dras, storleksändras med kanterna och beskäras; beskärningen kan återställas. Textrutor kan dras, få en egen färg och redigeras med dubbelklick. Bakgrundsfärgen kan ändras. Figuren exporteras som PNG och tabellen som Excel-arbetsbok.
 - Under Element kan rubrik, underrubrik och textrutor markeras, centreras mot hela figuren och grupperas eller delas upp. En textgrupp flyttas som en enhet; centrering och återställning av en grupperad text flyttar även övriga texter i gruppen. Bilder kan centreras var för sig. Stödlinjer och snäppning hjälper vid flytt av text och bild; funktionen kan stängas av eller tillfälligt kringgås med Alt. Stödlinjerna ingår inte i PNG-exporten.
+- Flera namngivna figurer kan hanteras som flikar i samma session. Varje flik behåller sin egen analys- och layoutkonfiguration, kan dupliceras och döpas om genom dubbelklick; PNG-filnamnet utgår från fliknamnet.
 - Diagrammet visar inga informationsrutor vid hovring och kan inte zoomas med mus eller pekskärm.
 - Dataset är tillfälliga och försvinner när användaren lämnar eller uppdaterar sidan.
 - Kör `npm test` för de automatiserade datatesterna.

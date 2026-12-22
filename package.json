@@ -11,6 +11,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "fflate": "^0.8.4",
     "lucide-react": "^1.94.0",
     "papaparse": "^5.7.2",
     "plotly.js-dist-min": "^4.3.1",
