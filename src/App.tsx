@@ -17,7 +17,6 @@ import {
   Layers3,
   LineChart,
   ListFilter,
-  MousePointer2,
   Plus,
   RotateCcw,
   Search,
@@ -1034,14 +1033,6 @@ function App() {
   const chartRows = chartType === 'histogram' || chartType === 'box'
     ? filteredRows
     : analyzedRows
-  const plottedPointCount = useMemo(
-    () => countPlottableRows(
-      chartRows,
-      valueColumn,
-      chartType === 'histogram' || chartType === 'box' ? undefined : xColumn,
-    ),
-    [chartRows, chartType, valueColumn, xColumn],
-  )
 
   const plotData = useMemo(() => {
     if (!chartRows.length || !dataset || !valueColumn) return []
