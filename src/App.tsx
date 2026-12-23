@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import {
   ArrowDownToLine,
   ArrowLeft,
@@ -431,6 +431,33 @@ function SeriesControls({ name, chartType, color, style, defaultDash, defaultSho
 
 function App() {
   const [screen, setScreen] = useState<Screen>('home')
+  const homePage = useRef<HTMLElement>(null)
+
+  useLayoutEffect(() => {
+    if (screen !== 'home' || !homePage.current || !('IntersectionObserver' in window)) return
+
+    const sections = homePage.current.querySelectorAll('.scroll-reveal')
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) {
+          entry.target.classList.remove('reveal-pending')
+          observer.unobserve(entry.target)
+        }
+      }
+    })
+
+    sections.forEach((section) => {
+      if (section.getBoundingClientRect().top >= window.innerHeight) {
+        section.classList.add('reveal-pending')
+        observer.observe(section)
+      }
+    })
+
+    return () => {
+      observer.disconnect()
+      sections.forEach((section) => section.classList.remove('reveal-pending'))
+    }
+  }, [screen])
   const [dataset, setDataset] = useState<Dataset | null>(null)
   const [columnTypes, setColumnTypes] = useState<Record<string, ColumnType>>({})
   const [columnFilters, setColumnFilters] = useState<Record<string, string[]>>({})
@@ -1751,7 +1778,7 @@ function App() {
       )}
 
       {screen === 'home' ? (
-        <main className="home-page">
+        <main className="home-page" ref={homePage}>
           <section className="hero-section">
             <div className="hero-copy">
               <div className="eyebrow"><span className="eyebrow-dot" /> ANALYSERA. VISUALISERA. FÖRSTÅ.</div>
@@ -1802,7 +1829,7 @@ function App() {
             </div>
           </section>
 
-          <section className="process-section">
+          <section className="process-section scroll-reveal">
             <div className="section-heading">
               <div><div className="eyebrow">ETT TYDLIGT ARBETSFLÖDE</div><h2>Vägen till nya insikter.</h2></div>
             </div>
@@ -1814,7 +1841,7 @@ function App() {
             </div>
           </section>
 
-          <section className="home-cta">
+          <section className="home-cta scroll-reveal">
             <div className="cta-pattern" />
             <div className="cta-copy"><div className="eyebrow light-eyebrow">REDO ATT BÖRJA?</div><h2>Alla data har någonting att berätta.</h2><p>Utforska dina data och visualisera dina insikter.</p></div>
             <button className="button button-light button-large" onClick={() => openStudio()}>Öppna verktyget <ArrowRight size={17} /></button>
