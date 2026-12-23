@@ -13,6 +13,17 @@ export const paperToCanvas = (point: ChartPoint, bounds: ChartBounds): ChartPoin
   y: ((1 - point.y) * bounds.plotHeight + bounds.plotTop) / bounds.height,
 })
 
+export const moveTitlePosition = (position: ChartPoint, centered: boolean, textWidth: number, dx: number, dy: number, bounds: Pick<ChartBounds, 'width' | 'height'>) => {
+  const nextCentered = centered && dx === 0
+  return {
+    centered: nextCentered,
+    position: {
+      x: position.x + (dx - (centered && !nextCentered ? textWidth / 2 : 0)) / bounds.width,
+      y: position.y + dy / bounds.height,
+    },
+  }
+}
+
 export const resolveLabelOptions = (
   style: Partial<LabelOptions> | undefined,
   defaultShowLabels: boolean,

@@ -45,10 +45,11 @@ import {
 import { createXlsx } from './exportXlsx'
 import ManualGrid from './ManualGrid'
 import { demoDataset } from './demo'
-import { canvasToPaper, formatValueLabel, histogramLabelTemplate, paperToCanvas, parseAxisLimits, resolveLabelOptions, type AxisLimits, type ChartBounds, type ChartPoint, type LabelFormat, type LabelOptions } from './chartFormatting'
+import { canvasToPaper, formatValueLabel, histogramLabelTemplate, moveTitlePosition, paperToCanvas, parseAxisLimits, resolveLabelOptions, type AxisLimits, type ChartBounds, type ChartPoint, type LabelFormat, type LabelOptions } from './chartFormatting'
 import { measureChartLabels, type PlacedLabel } from './measureChartLabels'
-import ImageCrop, { type Crop } from './ImageCrop'
+import ImageCrop from './ImageCrop'
 import { expandTextSelection, groupTexts, snapMovement, ungroupTexts, unionRects, type LayoutGuide, type LayoutRect } from './layoutHelpers'
+import { createLayoutTemplate, parseLayoutTemplate, type ChartImage, type ChartText } from './layoutTemplate'
 import './App.css'
 
 const Plot = lazy(async () => {
@@ -64,8 +65,6 @@ type ChartType = 'bar' | 'line' | 'scatter' | 'histogram' | 'box'
 type LineDash = 'solid' | 'dash' | 'dot'
 type SeriesStyle = { color?: string; dash?: LineDash; showLabels?: boolean; labelFormat?: LabelFormat; decimals?: number }
 type AppearanceTab = 'overview' | 'groups' | 'elements'
-type ChartImage = { id: string; name: string; source: string; original: string; width: number; height: number; crop: Crop; x: number; y: number; size: number }
-type ChartText = { id: string; text: string; color: string; x: number; y: number; size: number }
 type SeriesPopup = { name: string; x: number; y: number }
 type TitleKind = 'title' | 'subtitle'
 type TitlePopup = { kind: TitleKind; x: number; edge: 'top' | 'bottom'; offset: number; maxHeight: number }
@@ -87,12 +86,14 @@ interface ChartConfiguration {
   titleBold: boolean
   titleItalic: boolean
   titlePosition: ChartPoint | null
+  titleCentered: boolean
   subtitle: string
   subtitleColor: string
   subtitleSize: number
   subtitleBold: boolean
   subtitleItalic: boolean
   subtitlePosition: ChartPoint | null
+  subtitleCentered: boolean
   valueLabelColor: string
   axisTitleColor: string
   axisTickColor: string
@@ -195,12 +196,14 @@ const createInitialChartConfiguration = (): ChartConfiguration => ({
   titleBold: false,
   titleItalic: false,
   titlePosition: null,
+  titleCentered: false,
   subtitle: 'Genomsnittligt resultat per år',
   subtitleColor: '#89938f',
   subtitleSize: 12,
   subtitleBold: false,
   subtitleItalic: false,
   subtitlePosition: null,
+  subtitleCentered: false,
   valueLabelColor: '#68736f',
   axisTitleColor: '#68736f',
   axisTickColor: '#74807b',
@@ -483,12 +486,14 @@ function App() {
   const [titleBold, setTitleBold] = useState(false)
   const [titleItalic, setTitleItalic] = useState(false)
   const [titlePosition, setTitlePosition] = useState<ChartPoint | null>(null)
+  const [titleCentered, setTitleCentered] = useState(false)
   const [subtitle, setSubtitle] = useState('Genomsnittligt resultat per år')
   const [subtitleColor, setSubtitleColor] = useState('#89938f')
   const [subtitleSize, setSubtitleSize] = useState(12)
   const [subtitleBold, setSubtitleBold] = useState(false)
   const [subtitleItalic, setSubtitleItalic] = useState(false)
   const [subtitlePosition, setSubtitlePosition] = useState<ChartPoint | null>(null)
+  const [subtitleCentered, setSubtitleCentered] = useState(false)
   const [valueLabelColor, setValueLabelColor] = useState('#68736f')
   const [axisTitleColor, setAxisTitleColor] = useState('#68736f')
   const [axisTickColor, setAxisTickColor] = useState('#74807b')
@@ -536,12 +541,15 @@ function App() {
   const [mobile, setMobile] = useState(() => window.innerWidth <= 680)
   const [manualOpen, setManualOpen] = useState(false)
   const [error, setError] = useState('')
+  const [layoutMessage, setLayoutMessage] = useState('')
   const [dragging, setDragging] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
   const imageInput = useRef<HTMLInputElement>(null)
+  const layoutInput = useRef<HTMLInputElement>(null)
+  const layoutContext = useRef({ dataset, activeChartId, activeTab, screen })
   const chartRef = useRef<HTMLElement | null>(null)
   const chartCardRef = useRef<HTMLDivElement | null>(null)
-  const appearanceRef = useRef<HTMLElement | null>(null)
+  const appearanceRef = useRef<HTMLDivElement | null>(null)
   const popupRef = useRef<HTMLElement | null>(null)
   const lastChartClick = useRef({ x: 0, y: 0 })
   const nextChartId = useRef(2)
@@ -567,12 +575,14 @@ function App() {
     titleBold,
     titleItalic,
     titlePosition,
+    titleCentered,
     subtitle,
     subtitleColor,
     subtitleSize,
     subtitleBold,
     subtitleItalic,
     subtitlePosition,
+    subtitleCentered,
     valueLabelColor,
     axisTitleColor,
     axisTickColor,
@@ -601,6 +611,11 @@ function App() {
     textGroups,
     snapEnabled,
   })
+  const currentChartConfiguration = useRef(captureChartConfiguration)
+  useLayoutEffect(() => {
+    layoutContext.current = { dataset, activeChartId, activeTab, screen }
+    currentChartConfiguration.current = captureChartConfiguration
+  })
 
   const applyChartConfiguration = (config: ChartConfiguration) => {
     setChartType(config.chartType)
@@ -616,12 +631,14 @@ function App() {
     setTitleBold(config.titleBold)
     setTitleItalic(config.titleItalic)
     setTitlePosition(config.titlePosition)
+    setTitleCentered(config.titleCentered)
     setSubtitle(config.subtitle)
     setSubtitleColor(config.subtitleColor)
     setSubtitleSize(config.subtitleSize)
     setSubtitleBold(config.subtitleBold)
     setSubtitleItalic(config.subtitleItalic)
     setSubtitlePosition(config.subtitlePosition)
+    setSubtitleCentered(config.subtitleCentered)
     setValueLabelColor(config.valueLabelColor)
     setAxisTitleColor(config.axisTitleColor)
     setAxisTickColor(config.axisTickColor)
@@ -1160,13 +1177,13 @@ function App() {
     const position = (custom: ChartPoint | null, top: number) =>
       canvasToPaper(custom ?? { x: 0.02, y: top / bounds.height }, bounds)
     return [
-      { text: safeText(title), ...position(titlePosition, 10), font: { family: fontFamily, size: titleSize, color: titleColor, weight: titleBold ? 'bold' as const : 'normal' as const, style: titleItalic ? 'italic' as const : 'normal' as const } },
-      { text: safeText(subtitle), ...position(subtitlePosition, 10 + (title ? titleSize * 1.35 : 0)), font: { family: fontFamily, size: subtitleSize, color: subtitleColor, weight: subtitleBold ? 'bold' as const : 'normal' as const, style: subtitleItalic ? 'italic' as const : 'normal' as const } },
+      { text: safeText(title), ...position(titlePosition, 10), xanchor: titleCentered ? 'center' as const : 'left' as const, font: { family: fontFamily, size: titleSize, color: titleColor, weight: titleBold ? 'bold' as const : 'normal' as const, style: titleItalic ? 'italic' as const : 'normal' as const } },
+      { text: safeText(subtitle), ...position(subtitlePosition, 10 + (title ? titleSize * 1.35 : 0)), xanchor: subtitleCentered ? 'center' as const : 'left' as const, font: { family: fontFamily, size: subtitleSize, color: subtitleColor, weight: subtitleBold ? 'bold' as const : 'normal' as const, style: subtitleItalic ? 'italic' as const : 'normal' as const } },
     ].map((annotation) => ({
       ...annotation, xref: 'paper' as const, yref: 'paper' as const,
-      xanchor: 'left' as const, yanchor: 'top' as const, showarrow: false, captureevents: true,
+      yanchor: 'top' as const, showarrow: false, captureevents: true,
     }))
-  }, [title, titlePosition, titleSize, titleColor, titleBold, titleItalic, subtitle, subtitlePosition, subtitleSize, subtitleColor, subtitleBold, subtitleItalic, fontFamily])
+  }, [title, titlePosition, titleCentered, titleSize, titleColor, titleBold, titleItalic, subtitle, subtitlePosition, subtitleCentered, subtitleSize, subtitleColor, subtitleBold, subtitleItalic, fontFamily])
 
   const layout = useMemo(() => {
     const annotations = textBoxes.map((box) => ({
@@ -1366,17 +1383,30 @@ function App() {
 
   const textPositions = () => {
     const titles = titleAnnotations(chartBounds)
+    const rects = layoutRectangles()
     return {
       title: titlePosition ?? paperToCanvas(titles[0], chartBounds),
       subtitle: subtitlePosition ?? paperToCanvas(titles[1], chartBounds),
+      titleCentered,
+      subtitleCentered,
+      titleWidth: rects.find((item) => item.id === 'title')?.rect.width ?? 0,
+      subtitleWidth: rects.find((item) => item.id === 'subtitle')?.rect.width ?? 0,
       boxes: textBoxes,
       images,
     }
   }
 
   const moveTexts = (ids: string[], dx: number, dy: number, initial: ReturnType<typeof textPositions>) => {
-    if (ids.includes('title')) setTitlePosition({ x: initial.title.x + dx / chartBounds.width, y: initial.title.y + dy / chartBounds.height })
-    if (ids.includes('subtitle')) setSubtitlePosition({ x: initial.subtitle.x + dx / chartBounds.width, y: initial.subtitle.y + dy / chartBounds.height })
+    if (ids.includes('title')) {
+      const moved = moveTitlePosition(initial.title, initial.titleCentered, initial.titleWidth, dx, dy, chartBounds)
+      setTitleCentered(moved.centered)
+      setTitlePosition(moved.position)
+    }
+    if (ids.includes('subtitle')) {
+      const moved = moveTitlePosition(initial.subtitle, initial.subtitleCentered, initial.subtitleWidth, dx, dy, chartBounds)
+      setSubtitleCentered(moved.centered)
+      setSubtitlePosition(moved.position)
+    }
     setTextBoxes((current) => current.map((box) => {
       if (!ids.includes(`box:${box.id}`)) return box
       const start = initial.boxes.find((item) => item.id === box.id)
@@ -1394,6 +1424,17 @@ function App() {
     const bounds = unionRects(layoutRectangles().filter((item) => ids.includes(item.id)).map((item) => item.rect))
     if (!bounds) {
       setError('Det valda objektet kan inte placeras. Kontrollera att det är synligt i figuren.')
+      return
+    }
+    if (axis === 'x' && ids.length === 1 && (ids[0] === 'title' || ids[0] === 'subtitle')) {
+      const positions = textPositions()
+      if (ids[0] === 'title') {
+        setTitlePosition({ ...positions.title, x: 0.5 })
+        setTitleCentered(true)
+      } else {
+        setSubtitlePosition({ ...positions.subtitle, x: 0.5 })
+        setSubtitleCentered(true)
+      }
       return
     }
     const dx = axis === 'x' ? chartBounds.width / 2 - (bounds.x + bounds.width / 2) : 0
@@ -1576,11 +1617,19 @@ function App() {
     if (ids.length > 1) {
       const initial = textPositions()
       const original = kind === 'title' ? initial.title : initial.subtitle
+      const centeredWidth = kind === 'title'
+        ? initial.titleCentered ? initial.titleWidth : 0
+        : initial.subtitleCentered ? initial.subtitleWidth : 0
       const defaultY = kind === 'title' ? 10 : 10 + (title ? titleSize * 1.35 : 0)
-      moveTexts(ids, (0.02 - original.x) * chartBounds.width, defaultY - original.y * chartBounds.height, initial)
+      moveTexts(ids, (0.02 - original.x) * chartBounds.width + centeredWidth / 2, defaultY - original.y * chartBounds.height, initial)
     }
-    if (kind === 'title') setTitlePosition(null)
-    else setSubtitlePosition(null)
+    if (kind === 'title') {
+      setTitlePosition(null)
+      setTitleCentered(false)
+    } else {
+      setSubtitlePosition(null)
+      setSubtitleCentered(false)
+    }
   }
 
   const titleResetButton = (kind: TitleKind) => {
@@ -1701,6 +1750,80 @@ function App() {
     }
   }
 
+  const saveLayoutTemplate = () => {
+    try {
+      const config = captureChartConfiguration()
+      const labelOptions = resolveLabelOptions(activeSeries ? config.seriesStyles[activeSeries] : undefined, config.showValueLabels, config.applyAllLabels ? config.sharedLabelOptions : null)
+      const template = createLayoutTemplate({ ...config, labelOptions })
+      const url = URL.createObjectURL(new Blob([JSON.stringify(template, null, 2)], { type: 'application/json' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'layoutmall.json'
+      document.body.append(link)
+      link.click()
+      window.setTimeout(() => {
+        link.remove()
+        URL.revokeObjectURL(url)
+      }, 1000)
+      setError('')
+      setLayoutMessage('Layoutmallen har laddats ned.')
+    } catch (reason) {
+      console.error('Layoutmallen kunde inte sparas:', reason)
+      setLayoutMessage('')
+      setError('Layoutmallen kunde inte sparas. Försök igen.')
+    }
+  }
+
+  const importLayoutTemplate = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    const context = layoutContext.current
+    setLayoutMessage('')
+    try {
+      const layout = parseLayoutTemplate(await file.text())
+      await Promise.all(layout.images.flatMap((image) => [image.source, image.original]).map(async (source) => {
+        const image = new Image()
+        image.src = source
+        try {
+          await image.decode()
+        } catch {
+          throw new Error('Layoutmallen innehåller en bild som inte kan läsas.')
+        }
+      }))
+      const current = layoutContext.current
+      if (current.dataset !== context.dataset || current.activeChartId !== context.activeChartId || current.activeTab !== 'chart' || current.screen !== 'studio') {
+        throw new Error('Figuren ändrades medan mallen lästes in. Försök igen.')
+      }
+      const ids = new Map<string, string>()
+      const importedImages = layout.images.map((image) => {
+        const id = String(nextElementId.current++)
+        ids.set(`image:${image.id}`, `image:${id}`)
+        return { ...image, id }
+      })
+      const importedTextBoxes = layout.textBoxes.map((box) => {
+        const id = String(nextElementId.current++)
+        ids.set(`box:${box.id}`, `box:${id}`)
+        return { ...box, id }
+      })
+      const config = currentChartConfiguration.current()
+      applyChartConfiguration({
+        ...config,
+        ...layout,
+        images: importedImages,
+        textBoxes: importedTextBoxes,
+        textGroups: layout.textGroups.map((group) => group.map((id) => ids.get(id) ?? id)),
+        showValueLabels: layout.labelOptions.showLabels,
+        applyAllLabels: true,
+        sharedLabelOptions: layout.labelOptions,
+        seriesStyles: {},
+      })
+      setLayoutMessage('Layoutmallen har tillämpats på den aktiva figuren.')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Layoutmallen kunde inte läsas.')
+    }
+  }
+
   const exportData = () => {
     if (!dataset) return
     try {
@@ -1803,7 +1926,7 @@ function App() {
                 </div>
                 <div className="preview-chart">
                   <div className="preview-heading">
-                    <div><div className="preview-title">Arbetstrivsel över tid</div><div className="preview-subtitle">Genomsnitt per år · skala 0–100</div></div>
+                    <div><div className="preview-title">Arbetstrivsel över tid</div><div className="preview-subtitle">Genomsnitt per år, skala 0–100</div></div>
                     <div className="brand preview-logo" aria-label="DataAnalyzer"><span className="brand-mark"><BarChart3 size={15} strokeWidth={2.2} /></span><span>data<span className="brand-light">analyzer</span></span></div>
                   </div>
                   <svg viewBox="0 0 500 230" role="img" aria-label="Exempel på linjediagram med resultat som ökar över tid">
@@ -2010,10 +2133,7 @@ function App() {
                 {activeTab === 'chart' ? (
                 <div className="chart-editor">
                     <div className="chart-preview">
-                    <div className="chart-toolbar">
-                      <button type="button" className="icon-button" aria-label="Byt plats på axlarna" title="Byt plats på axlarna" aria-pressed={swapAxes} onClick={() => setSwapAxes((current) => !current)}><ArrowLeftRight size={17} /></button>
-                    </div>
-                    <div ref={chartCardRef} className={titleMargin > 84 ? 'chart-card chart-card-large-title' : 'chart-card'} onPointerDownCapture={startTextDrag} onClickCapture={(event) => {
+                    <div ref={chartCardRef} className={titleMargin > 84 ? 'chart-card chart-card-large-title' : 'chart-card'} style={{ backgroundColor }} onPointerDownCapture={startTextDrag} onClickCapture={(event) => {
                       if (suppressChartClick.current) {
                         suppressChartClick.current = false
                         event.stopPropagation()
@@ -2021,6 +2141,7 @@ function App() {
                       }
                       const target = event.target
                       if (!(target instanceof Element)) return
+                      if (target.closest('.chart-axis-swap')) return
                       if (popupRef.current?.contains(target) || target.closest('.chart-text-editor')) return
                       const annotation = target.closest('.annotation')
                       const annotationIndex = annotation ? Number(annotation.getAttribute('data-index')) : -1
@@ -2069,6 +2190,7 @@ function App() {
                       if (target.closest('.xtitle')) focusOverviewField('chart-x-input')
                       if (target.closest('.ytitle')) focusOverviewField('chart-y-input')
                     }}>
+                      <button type="button" className="icon-button chart-axis-swap" aria-label="Byt plats på axlarna" title="Byt plats på axlarna" aria-pressed={swapAxes} onClick={() => setSwapAxes((current) => !current)}><ArrowLeftRight size={17} /></button>
                       {plotData.length ? (
                         <Suspense fallback={<div className="chart-loading">Förbereder diagrammet…</div>}>
                           <Plot
@@ -2217,7 +2339,8 @@ function App() {
                       ))}
                     </div>
                     </div>
-                    <aside ref={appearanceRef} className="appearance-panel" aria-label="Anpassa figuren">
+                    <div ref={appearanceRef} className="appearance-sidebar">
+                    <aside className="appearance-panel" aria-label="Anpassa figuren">
                       <div className="appearance-heading"><Settings2 size={16} /><div><h2>Anpassa figuren</h2></div></div>
                       <div className="appearance-tabs" role="tablist" aria-label="Inställningar för figuren">
                         {([{ value: 'overview', label: 'Översikt' }, { value: 'groups', label: 'Grupper' }, { value: 'elements', label: 'Element' }] as const).map((tab) => <button key={tab.value} role="tab" aria-selected={appearanceTab === tab.value} className={appearanceTab === tab.value ? 'active' : ''} onClick={() => setAppearanceTab(tab.value)}>{tab.label}</button>)}
@@ -2295,6 +2418,17 @@ function App() {
                         </div>
                       </div>}
                     </aside>
+                    <section className="layout-template-panel" aria-labelledby="layout-template-heading">
+                      <h2 id="layout-template-heading">Layoutmall</h2>
+                      <p>Spara utseende, bilder och textrutor med text för andra dataset. Data, rubriktext och gruppspecifika inställningar sparas inte.</p>
+                      <p>Importera en tidigare skapad mall för att applicera dess layout på den aktiva figuren.</p>
+                      <div className="layout-template-actions">
+                        <button type="button" className="button button-outline button-small" onClick={saveLayoutTemplate}><ArrowDownToLine size={14} /> Spara layoutmall</button>
+                        <button type="button" className="button button-outline button-small" onClick={() => layoutInput.current?.click()}><Upload size={14} /> Importera layoutmall</button>
+                      </div>
+                      {layoutMessage && <p className="layout-template-message" role="status">{layoutMessage}</p>}
+                    </section>
+                    </div>
                 </div>
                 ) : (
                   <div className="table-card">
@@ -2330,6 +2464,7 @@ function App() {
 
       <input ref={fileInput} className="visually-hidden" type="file" accept=".csv,.tsv,.txt,.xlsx" onChange={onFileChange} />
       <input ref={imageInput} className="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp" onChange={saveImage} />
+      <input ref={layoutInput} className="visually-hidden" type="file" accept=".json,application/json" onChange={(event) => void importLayoutTemplate(event)} />
 
       {manualOpen && <ManualGrid onCancel={() => setManualOpen(false)} onSubmit={(next) => { setNewDataset(next); setManualOpen(false) }} />}
     </div>

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { canvasToPaper, formatValueLabel, histogramLabelTemplate, paperToCanvas, parseAxisLimits, resolveLabelOptions } from '../src/chartFormatting.ts'
+import { canvasToPaper, formatValueLabel, histogramLabelTemplate, moveTitlePosition, paperToCanvas, parseAxisLimits, resolveLabelOptions } from '../src/chartFormatting.ts'
 
 test('rubrikpositioner bevaras vid flytt och olika diagramstorlekar', () => {
   const preview = { width: 761, height: 410, plotLeft: 58, plotTop: 66, plotWidth: 675, plotHeight: 248 }
@@ -11,6 +11,20 @@ test('rubrikpositioner bevaras vid flytt och olika diagramstorlekar', () => {
     assert.ok(Math.abs(restored.x - position.x) < 1e-10)
     assert.ok(Math.abs(restored.y - position.y) < 1e-10)
   }
+})
+
+test('centrerad rubrik förblir centrerad vid lodrät flytt men inte vid vågrät flytt', () => {
+  const position = { x: 0.5, y: 0.1 }
+  const bounds = { width: 500, height: 400 }
+  assert.deepEqual(moveTitlePosition(position, true, 100, 0, 40, bounds), {
+    centered: true, position: { x: 0.5, y: 0.2 },
+  })
+  assert.deepEqual(moveTitlePosition(position, true, 100, 50, 0, bounds), {
+    centered: false, position: { x: 0.5, y: 0.1 },
+  })
+  assert.deepEqual(moveTitlePosition(position, false, 100, 50, 0, bounds), {
+    centered: false, position: { x: 0.6, y: 0.1 },
+  })
 })
 
 test('värdeetiketter visar tal och båda typerna av procent med valda decimaler', () => {
