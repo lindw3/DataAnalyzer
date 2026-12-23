@@ -87,6 +87,28 @@ export const countPlottableRows = (
     (xColumn === undefined || row[xColumn] !== null),
   ).length
 
+export const hasRepeatedBarPositions = (
+  rows: DataRow[],
+  xColumn: string,
+  valueColumn: string,
+  groupColumn: string,
+  xType: ColumnType,
+): boolean => {
+  const seen = new Set<string>()
+  for (const row of rows) {
+    const x = row[xColumn]
+    if (x === null || x === undefined || !isNumeric(String(row[valueColumn] ?? ''))) continue
+    const position = xType === 'number' && isNumeric(String(x))
+      ? Number(String(x).replace(',', '.'))
+      : x
+    const group = groupColumn ? String(row[groupColumn] ?? 'Saknas') : ''
+    const key = JSON.stringify([position, group])
+    if (seen.has(key)) return true
+    seen.add(key)
+  }
+  return false
+}
+
 export const valueFilterKey = (value: CellValue): string => JSON.stringify([typeof value, value])
 
 export const filterRows = (

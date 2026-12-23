@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { aggregateRows, assessDataQuality, countPlottableRows, filterRows, inferColumnTypes, rowsFromMatrix, valueFilterKey } from '../src/data.ts'
+import { aggregateRows, assessDataQuality, countPlottableRows, filterRows, hasRepeatedBarPositions, inferColumnTypes, rowsFromMatrix, valueFilterKey } from '../src/data.ts'
 import { demoDataset } from '../src/demo.ts'
 
 test('exempeldatan innehåller 100 personer över fem år och går att gruppera', () => {
@@ -36,6 +36,45 @@ test('saknade värden räknas inte som noll i sammanställningar', () => {
   assert.equal(aggregateRows(data.rows, 'År', 'Värde', '', 'mean')[0].Värde, 15)
   assert.equal(aggregateRows(data.rows, 'År', 'Värde', '', 'median')[0].Värde, 15)
   assert.equal(aggregateRows(data.rows, 'År', 'Värde', '', 'count')[0].Värde, 2)
+})
+
+test('sammanfattar per axelvärde utan extra uppdelningsvariabel', () => {
+  const rows = [
+    { Kön: 'Kvinnor', Värde: 60 },
+    { Kön: 'Kvinnor', Värde: 80 },
+    { Kön: 'Män', Värde: 50 },
+    { Kön: 'Män', Värde: null },
+  ]
+  assert.deepEqual(aggregateRows(rows, 'Kön', 'Värde', '', 'mean'), [
+    { Kön: 'Kvinnor', Värde: 70 },
+    { Kön: 'Män', Värde: 50 },
+  ])
+  assert.deepEqual(aggregateRows(rows, 'Kön', 'Värde', '', 'median'), [
+    { Kön: 'Kvinnor', Värde: 70 },
+    { Kön: 'Män', Värde: 50 },
+  ])
+  assert.deepEqual(aggregateRows(rows, 'Kön', 'Värde', '', 'sum'), [
+    { Kön: 'Kvinnor', Värde: 140 },
+    { Kön: 'Män', Värde: 50 },
+  ])
+  assert.deepEqual(aggregateRows(rows, 'Kön', 'Värde', '', 'count'), [
+    { Kön: 'Kvinnor', Värde: 2 },
+    { Kön: 'Män', Värde: 1 },
+  ])
+})
+
+test('upptäcker bara upprepade plottbara stapelpositioner inom samma grupp', () => {
+  const rows = [
+    { År: '2024', Kön: 'Kvinnor', Värde: 60 },
+    { År: 2024, Kön: 'Män', Värde: 50 },
+    { År: '2024', Kön: 'Kvinnor', Värde: null },
+    { År: null, Kön: 'Kvinnor', Värde: 30 },
+  ]
+  assert.equal(hasRepeatedBarPositions(rows, 'År', 'Värde', 'Kön', 'number'), false)
+  assert.equal(hasRepeatedBarPositions(rows, 'År', 'Värde', '', 'number'), true)
+  const repeated = [...rows, { År: 2024, Kön: 'Kvinnor', Värde: 80 }]
+  assert.equal(hasRepeatedBarPositions(repeated, 'År', 'Värde', 'Kön', 'number'), true)
+  assert.equal(hasRepeatedBarPositions(filterRows(repeated, { Kön: [valueFilterKey('Män')] }), 'År', 'Värde', 'Kön', 'number'), false)
 })
 
 test('räknar endast plottbara värden och kräver x-värde när det behövs', () => {

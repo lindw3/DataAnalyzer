@@ -33,9 +33,9 @@ export const formatValueLabel = (value: number, format: LabelFormat, decimals: n
   return format === 'number' ? formatted : `${formatted} %`
 }
 
-export const histogramLabelTemplate = (format: LabelFormat, decimals: number): string => {
-  if (format === 'fraction') return `%{y:.${decimals}%}`
-  return `%{y:.${decimals}f}${format === 'percent' ? ' %' : ''}`
+export const histogramLabelTemplate = (format: LabelFormat, decimals: number, axis: 'x' | 'y' = 'y'): string => {
+  if (format === 'fraction') return `%{${axis}:.${decimals}%}`
+  return `%{${axis}:.${decimals}f}${format === 'percent' ? ' %' : ''}`
 }
 
 export type AxisLimits = [number | null, number | null]

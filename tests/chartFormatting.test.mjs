@@ -19,6 +19,8 @@ test('värdeetiketter visar tal och båda typerna av procent med valda decimaler
   assert.equal(formatValueLabel(0.25, 'fraction', 0), '25 %')
   assert.equal(histogramLabelTemplate('percent', 1), '%{y:.1f} %')
   assert.equal(histogramLabelTemplate('fraction', 2), '%{y:.2%}')
+  assert.equal(histogramLabelTemplate('number', 1, 'x'), '%{x:.1f}')
+  assert.equal(histogramLabelTemplate('fraction', 2, 'x'), '%{x:.2%}')
 })
 
 test('axelgränser tillåter automatiska och decimala värden men avvisar ogiltiga intervall', () => {

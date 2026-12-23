@@ -20,6 +20,12 @@ test('grupper kan slås ihop och upplösas utan att påverka andra grupper', () 
   assert.deepEqual(ungroupTexts(['box:1'], merged), [['box:3', 'box:4']])
 })
 
+test('gruppering och uppdelning omfattar bilder tillsammans med text', () => {
+  const grouped = groupTexts(['title', 'image:1'], [['box:1', 'box:2']])
+  assert.deepEqual(expandTextSelection(['image:1'], grouped), ['image:1', 'title'])
+  assert.deepEqual(ungroupTexts(['image:1'], grouped), [['box:1', 'box:2']])
+})
+
 test('objektens gemensamma ytterkant används vid gruppcentrering', () => {
   assert.deepEqual(unionRects([{ x: 20, y: 10, width: 50, height: 10 }, { x: 30, y: 30, width: 10, height: 20 }]), { x: 20, y: 10, width: 50, height: 40 })
   assert.equal(unionRects([]), null)

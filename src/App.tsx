@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import {
   ArrowDownToLine,
   ArrowLeft,
+  ArrowLeftRight,
   ArrowRight,
   AlignHorizontalJustifyCenter,
   AlignVerticalJustifyCenter,
@@ -30,6 +31,7 @@ import {
   assessDataQuality,
   convertColumn,
   filterRows,
+  hasRepeatedBarPositions,
   inferColumnTypes,
   parseDelimitedText,
   parseExcelFile,
@@ -73,6 +75,7 @@ type ImageHandle = 'move' | 'left' | 'right' | 'top' | 'bottom' | 'corner'
 type ColumnFilterOption = { key: string; label: string; count: number }
 interface ChartConfiguration {
   chartType: ChartType
+  swapAxes: boolean
   xColumn: string
   valueColumn: string
   groupColumn: string
@@ -145,10 +148,10 @@ const aggregations: { value: Aggregation; label: string }[] = [
 
 const aggregationHelp: Record<Aggregation, string> = {
   none: 'Visar varje rad var för sig.',
-  mean: 'Det vanliga genomsnittet för varje grupp.',
-  median: 'Mittenvärdet i varje grupp.',
-  sum: 'Lägger ihop värdena i varje grupp.',
-  count: 'Räknar ifyllda värden i varje grupp.',
+  mean: 'Genomsnitt per axelvärde och eventuell uppdelning.',
+  median: 'Mittenvärde per axelvärde och eventuell uppdelning.',
+  sum: 'Summa per axelvärde och eventuell uppdelning.',
+  count: 'Antal ifyllda värden per axelvärde och eventuell uppdelning.',
 }
 
 const chartOptions: { value: ChartType; label: string; icon: typeof BarChart3 }[] = [
@@ -180,6 +183,7 @@ const getNumeric = (value: unknown): number | null => {
 
 const createInitialChartConfiguration = (): ChartConfiguration => ({
   chartType: 'line',
+  swapAxes: false,
   xColumn: '',
   valueColumn: '',
   groupColumn: '',
@@ -425,26 +429,6 @@ function SeriesControls({ name, chartType, color, style, defaultDash, defaultSho
   )
 }
 
-interface PositionControlsProps {
-  label: string
-  x: number
-  y: number
-  size: number
-  minSize: number
-  maxSize: number
-  onChange: (values: { x?: number; y?: number; size?: number }) => void
-}
-
-function PositionControls({ label, x, y, size, minSize, maxSize, onChange }: PositionControlsProps) {
-  return (
-    <>
-      <label className="field-label">Läge i sidled: {Math.round(x * 10) / 10} %<input aria-label={`${label}, läge i sidled`} type="range" min={Math.min(0, x)} max={Math.max(100, x)} step="0.1" value={x} onChange={(event) => onChange({ x: Number(event.target.value) })} /></label>
-      <label className="field-label">Läge uppåt: {Math.round(y * 10) / 10} %<input aria-label={`${label}, läge uppåt`} type="range" min={Math.min(0, y)} max={Math.max(100, y)} step="0.1" value={y} onChange={(event) => onChange({ y: Number(event.target.value) })} /></label>
-      <label className="field-label">Storlek: {size}<input aria-label={`${label}, storlek`} type="range" min={minSize} max={maxSize} step="0.1" value={size} onChange={(event) => onChange({ size: Number(event.target.value) })} /></label>
-    </>
-  )
-}
-
 function App() {
   const [screen, setScreen] = useState<Screen>('home')
   const [dataset, setDataset] = useState<Dataset | null>(null)
@@ -460,6 +444,7 @@ function App() {
   const [renamingChartId, setRenamingChartId] = useState<string | null>(null)
   const [chartNameDraft, setChartNameDraft] = useState('')
   const [chartType, setChartType] = useState<ChartType>('line')
+  const [swapAxes, setSwapAxes] = useState(false)
   const [xColumn, setXColumn] = useState('')
   const [valueColumn, setValueColumn] = useState('')
   const [groupColumn, setGroupColumn] = useState('')
@@ -503,6 +488,8 @@ function App() {
   const [overviewFieldToFocus, setOverviewFieldToFocus] = useState<string | null>(null)
   const [seriesPopup, setSeriesPopup] = useState<SeriesPopup | null>(null)
   const [titlePopup, setTitlePopup] = useState<TitlePopup | null>(null)
+  const [elementPopup, setElementPopup] = useState<{ id: string; x: number; y: number } | null>(null)
+  const [multiSelectModifier, setMultiSelectModifier] = useState(false)
   const [backgroundColor, setBackgroundColor] = useState('#ffffff')
   const [images, setImages] = useState<ChartImage[]>([])
   const [textBoxes, setTextBoxes] = useState<ChartText[]>([])
@@ -515,6 +502,7 @@ function App() {
   const [chartBounds, setChartBounds] = useState<ChartBounds>({ width: 1, height: 1, plotLeft: 0, plotTop: 0, plotWidth: 1, plotHeight: 1 })
   const [guideOrigin, setGuideOrigin] = useState({ left: 0, top: 0 })
   const [imageRects, setImageRects] = useState<OverlayRect[]>([])
+  const [textRects, setTextRects] = useState<{ id: string; rect: LayoutRect }[]>([])
   const [selectedImage, setSelectedImage] = useState<string | null>(null)
   const [cropImage, setCropImage] = useState<string | null>(null)
   const [editingText, setEditingText] = useState<EditingText | null>(null)
@@ -534,11 +522,13 @@ function App() {
   const measureFrame = useRef(0)
   const fontFamilyRef = useRef(fontFamily)
   const textBoxCountRef = useRef(textBoxes.length)
+  const textBoxIdsRef = useRef(textBoxes.map((box) => box.id))
   const suppressChartClick = useRef(false)
   const textDragCleanup = useRef<(() => void) | null>(null)
 
   const captureChartConfiguration = (): ChartConfiguration => cloneChartConfiguration({
     chartType,
+    swapAxes,
     xColumn,
     valueColumn,
     groupColumn,
@@ -587,6 +577,7 @@ function App() {
 
   const applyChartConfiguration = (config: ChartConfiguration) => {
     setChartType(config.chartType)
+    setSwapAxes(config.swapAxes)
     setXColumn(config.xColumn)
     setValueColumn(config.valueColumn)
     setGroupColumn(config.groupColumn)
@@ -635,6 +626,7 @@ function App() {
     setOverviewFieldToFocus(null)
     setSeriesPopup(null)
     setTitlePopup(null)
+    setElementPopup(null)
     setLayoutGuides([])
     setLabelPositions([])
     setImageRects([])
@@ -678,17 +670,19 @@ function App() {
   }
 
   useEffect(() => {
-    if (!seriesPopup && !titlePopup) return
+    if (!seriesPopup && !titlePopup && !elementPopup) return
     const closeOnOutsideClick = (event: PointerEvent) => {
       if (event.target instanceof Node && !popupRef.current?.contains(event.target)) {
         setSeriesPopup(null)
         setTitlePopup(null)
+        setElementPopup(null)
       }
     }
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setSeriesPopup(null)
         setTitlePopup(null)
+        setElementPopup(null)
       }
     }
     document.addEventListener('pointerdown', closeOnOutsideClick)
@@ -697,7 +691,7 @@ function App() {
       document.removeEventListener('pointerdown', closeOnOutsideClick)
       document.removeEventListener('keydown', closeOnEscape)
     }
-  }, [seriesPopup, titlePopup])
+  }, [seriesPopup, titlePopup, elementPopup])
 
   const updateSeriesStyle = (name: string, update: SeriesStyle) => {
     if (!applyAllLabels) {
@@ -1011,6 +1005,10 @@ function App() {
   const valueOptions = distinctValueOptions.length ? distinctValueOptions : availableValueOptions
   const continuousX = columnTypes[xColumn] === 'number' || columnTypes[xColumn] === 'date'
   const timeX = columnTypes[xColumn] === 'date' || /år|year|datum|date/i.test(xColumn)
+  const repeatedBarPositions = useMemo(
+    () => hasRepeatedBarPositions(analyzedRows, xColumn, valueColumn, groupColumn, columnTypes[xColumn]),
+    [analyzedRows, xColumn, valueColumn, groupColumn, columnTypes],
+  )
   const recommendedCharts = new Set<ChartType>()
   if (timeX) recommendedCharts.add('line')
   else if (continuousX) recommendedCharts.add('scatter')
@@ -1025,6 +1023,9 @@ function App() {
     { label: 'Fördelningar', types: ['histogram', 'box'] },
   ]
   const chartUnavailableReason = (type: ChartType) => {
+    if (type === 'bar' && repeatedBarPositions) return aggregation === 'none'
+      ? 'Flera rader har samma axelvärde i en grupp. Välj en sammanfattning, till exempel medelvärde.'
+      : 'Flera sammanfattningar hamnar på samma stapel. Kontrollera datatyperna för axel- och uppdelningsvariablerna.'
     if ((type === 'histogram' || type === 'box') && aggregation !== 'none') return 'Välj Visa alla värden för att använda den här diagramtypen.'
     if ((type === 'histogram' || type === 'box') && !numericColumns.includes(valueColumn)) return 'Välj en numerisk variabel för att visa en fördelning.'
     return ''
@@ -1034,7 +1035,7 @@ function App() {
     : analyzedRows
 
   const plotData = useMemo(() => {
-    if (!chartRows.length || !dataset || !valueColumn) return []
+    if (!chartRows.length || !dataset || !valueColumn || (chartType === 'bar' && repeatedBarPositions)) return []
     const palette = palettes[paletteName] ?? palettes.ocean
     const groups = groupColumn
       ? [...new Set(chartRows.map((row) => labelOf(row[groupColumn])))]
@@ -1049,23 +1050,25 @@ function App() {
       const common = { name, uid: `series-${index}`, marker: { color }, showlegend: Boolean(groupColumn), hoverinfo: 'none' as const }
 
       if (chartType === 'histogram') {
+        const values = rows.map((row) => getNumeric(row[valueColumn])).filter((value): value is number => value !== null)
         return {
           ...common,
           type: 'histogram' as const,
-          x: rows.map((row) => getNumeric(row[valueColumn])).filter((value): value is number => value !== null),
+          ...(swapAxes ? { y: values, orientation: 'h' as const } : { x: values, orientation: 'v' as const }),
           opacity: groupColumn ? 0.72 : 0.88,
           marker: { color, line: { color, width: 1 } },
           textfont: { color: 'rgba(0,0,0,0)' },
-          texttemplate: labels ? histogramLabelTemplate(labelFormat, decimals) : undefined,
+          texttemplate: labels ? histogramLabelTemplate(labelFormat, decimals, swapAxes ? 'x' : 'y') : undefined,
           textposition: labels ? ('outside' as const) : undefined,
           cliponaxis: false,
         }
       }
       if (chartType === 'box') {
+        const values = rows.map((row) => getNumeric(row[valueColumn])).filter((value): value is number => value !== null)
         return {
           ...common,
           type: 'box' as const,
-          y: rows.map((row) => getNumeric(row[valueColumn])).filter((value): value is number => value !== null),
+          ...(swapAxes ? { x: values, orientation: 'h' as const } : { y: values, orientation: 'v' as const }),
           boxpoints: 'outliers' as const,
           marker: { color, size: 5 },
         }
@@ -1074,11 +1077,13 @@ function App() {
       const validRows = rows.filter((row) => row[xColumn] !== null && getNumeric(row[valueColumn]) !== null)
       if (chartType === 'bar') {
         const values = validRows.map((row) => getNumeric(row[valueColumn]) as number)
+        const categories = validRows.map((row) => row[xColumn] as string | number)
         return {
           ...common,
           type: 'bar' as const,
-          x: validRows.map((row) => row[xColumn] as string | number),
-          y: values,
+          x: swapAxes ? values : categories,
+          y: swapAxes ? categories : values,
+          orientation: swapAxes ? 'h' as const : 'v' as const,
           textfont: { color: 'rgba(0,0,0,0)' },
           text: labels ? values.map((value) => formatValueLabel(value, labelFormat, decimals)) : undefined,
           textposition: labels ? ('outside' as const) : undefined,
@@ -1086,14 +1091,15 @@ function App() {
         }
       }
       const values = validRows.map((row) => getNumeric(row[valueColumn]) as number)
+      const categories = validRows.map((row) => row[xColumn] as string | number)
       return {
         ...common,
         type: 'scatter' as const,
         mode: chartType === 'line'
           ? (labels ? 'lines+markers+text' : 'lines+markers')
           : (labels ? 'markers+text' : 'markers'),
-        x: validRows.map((row) => row[xColumn] as string | number),
-        y: values,
+        x: swapAxes ? values : categories,
+        y: swapAxes ? categories : values,
         textfont: { color: 'rgba(0,0,0,0)' },
         text: labels ? values.map((value) => formatValueLabel(value, labelFormat, decimals)) : undefined,
         textposition: labels ? ('top center' as const) : undefined,
@@ -1101,14 +1107,25 @@ function App() {
         marker: { color, size: 8, line: { color: '#ffffff', width: 1.5 } },
       }
     })
-  }, [chartRows, dataset, valueColumn, paletteName, groupColumn, chartType, xColumn, lineDash, lineWidth, showValueLabels, seriesStyles, applyAllLabels, sharedLabelOptions])
+  }, [chartRows, dataset, valueColumn, paletteName, groupColumn, chartType, xColumn, lineDash, lineWidth, showValueLabels, seriesStyles, applyAllLabels, sharedLabelOptions, swapAxes, repeatedBarPositions])
 
-  const currentXLabel = chartType === 'histogram'
+  const originalXLabel = chartType === 'histogram'
     ? histogramXLabel ?? valueColumn
     : chartType === 'box'
       ? boxXLabel ?? (groupColumn || 'Värde')
       : xLabel
-  const currentYLabel = chartType === 'histogram' ? histogramYLabel ?? 'Antal' : yLabel
+  const originalYLabel = chartType === 'histogram' ? histogramYLabel ?? 'Antal' : yLabel
+  const currentXLabel = swapAxes ? originalYLabel : originalXLabel
+  const currentYLabel = swapAxes ? originalXLabel : originalYLabel
+  const updateOriginalXLabel = (value: string) => {
+    if (chartType === 'histogram') setHistogramXLabel(value)
+    else if (chartType === 'box') setBoxXLabel(value)
+    else setXLabel(value)
+  }
+  const updateOriginalYLabel = (value: string) => {
+    if (chartType === 'histogram') setHistogramYLabel(value)
+    else setYLabel(value)
+  }
   const titleMargin = Math.max(66, Math.ceil(titleSize * 1.35 + (subtitle ? subtitleSize * 1.35 : 0) + 22))
   const chartHeight = mobile && titleMargin <= 84 ? 270 : 410
 
@@ -1138,6 +1155,9 @@ function App() {
       font: { family: fontFamily, size: box.size, color: box.color },
     }))
     const [min, max] = yLimits
+    const limits = min !== null || max !== null
+      ? { range: [min, max] as AxisLimits, autorange: min === null ? 'min' as const : max === null ? 'max' as const : false as const }
+      : { autorange: true as const }
 
     return {
       autosize: true,
@@ -1166,21 +1186,22 @@ function App() {
           text: safeText(currentXLabel),
           font: { color: axisTitleColor },
         },
-        showgrid: false,
-        zeroline: false,
-        linecolor: '#e7ebe8',
-        tickfont: { color: axisTickColor },
-      },
-      yaxis: {
-        fixedrange: true,
-        title: { text: safeText(currentYLabel), font: { color: axisTitleColor } },
+        showgrid: swapAxes,
         gridcolor: '#edf0ed',
         zeroline: false,
         linecolor: '#e7ebe8',
         tickfont: { color: axisTickColor },
-        ...(min !== null || max !== null
-          ? { range: [min, max] as AxisLimits, autorange: min === null ? 'min' as const : max === null ? 'max' as const : false as const }
-          : { autorange: true as const }),
+        ...(swapAxes ? limits : {}),
+      },
+      yaxis: {
+        fixedrange: true,
+        title: { text: safeText(currentYLabel), font: { color: axisTitleColor } },
+        showgrid: !swapAxes,
+        gridcolor: '#edf0ed',
+        zeroline: false,
+        linecolor: '#e7ebe8',
+        tickfont: { color: axisTickColor },
+        ...(!swapAxes ? limits : {}),
       },
       legend: { orientation: 'h' as const, y: -0.22, x: 0 },
       margin: { t: titleMargin, r: 28, b: 76, l: 58 },
@@ -1202,7 +1223,7 @@ function App() {
           layer: 'above' as const,
         })),
     }
-  }, [fontFamily, textBoxes, titleAnnotations, chartBounds, labelPositions, valueLabelColor, axisTitleColor, axisTickColor, backgroundColor, currentXLabel, currentYLabel, yLimits, barThickness, images, plotSize, titleMargin, chartHeight])
+  }, [fontFamily, textBoxes, titleAnnotations, chartBounds, labelPositions, valueLabelColor, axisTitleColor, axisTickColor, backgroundColor, currentXLabel, currentYLabel, yLimits, barThickness, images, plotSize, titleMargin, chartHeight, swapAxes])
 
   // Nya dataarrayer låter Plotly räkna om axlarna vid layoutändringar.
   const displayData = useMemo(() => {
@@ -1213,6 +1234,10 @@ function App() {
       ...('y' in trace ? { y: [...trace.y] } : {}),
     }))
   }, [plotData, layout])
+
+  useEffect(() => {
+    if (!plotData.length) chartRef.current = null
+  }, [plotData])
 
   const measureChart = useCallback(() => {
     cancelAnimationFrame(measureFrame.current)
@@ -1240,6 +1265,16 @@ function App() {
         return { left: rect.left - cardBounds.left, top: rect.top - cardBounds.top, width: rect.width, height: rect.height }
       })
       setImageRects((current) => JSON.stringify(current) === JSON.stringify(rects) ? current : rects)
+      const textRects = Array.from(graph.querySelectorAll('.annotation[data-index]')).flatMap((element) => {
+        const index = Number(element.getAttribute('data-index'))
+        const id = index < textBoxIdsRef.current.length ? `box:${textBoxIdsRef.current[index]}`
+          : index === textBoxIdsRef.current.length ? 'title'
+            : index === textBoxIdsRef.current.length + 1 ? 'subtitle' : ''
+        if (!id) return []
+        const rect = element.getBoundingClientRect()
+        return [{ id, rect: { x: rect.left - graphBounds.left, y: rect.top - graphBounds.top, width: rect.width, height: rect.height } }]
+      })
+      setTextRects((current) => JSON.stringify(current) === JSON.stringify(textRects) ? current : textRects)
       try {
         const labels = measureChartLabels(graph, fontFamilyRef.current).map((label) => ({
           ...label, x: Math.round(label.x * 10000) / 10000, y: Math.round(label.y * 10000) / 10000,
@@ -1256,12 +1291,25 @@ function App() {
   useEffect(() => {
     fontFamilyRef.current = fontFamily
     textBoxCountRef.current = textBoxes.length
+    textBoxIdsRef.current = textBoxes.map((box) => box.id)
     measureChart()
   }, [images, fontFamily, textBoxes, measureChart])
   useEffect(() => {
     const resize = () => setMobile(window.innerWidth <= 680)
     window.addEventListener('resize', resize)
     return () => window.removeEventListener('resize', resize)
+  }, [])
+  useEffect(() => {
+    const update = (event: KeyboardEvent) => setMultiSelectModifier(event.ctrlKey || event.metaKey)
+    const clear = () => setMultiSelectModifier(false)
+    window.addEventListener('keydown', update)
+    window.addEventListener('keyup', update)
+    window.addEventListener('blur', clear)
+    return () => {
+      window.removeEventListener('keydown', update)
+      window.removeEventListener('keyup', update)
+      window.removeEventListener('blur', clear)
+    }
   }, [])
 
   const textElementId = (index: number) => index >= 0 && index < textBoxes.length
@@ -1295,6 +1343,7 @@ function App() {
       title: titlePosition ?? paperToCanvas(titles[0], chartBounds),
       subtitle: subtitlePosition ?? paperToCanvas(titles[1], chartBounds),
       boxes: textBoxes,
+      images,
     }
   }
 
@@ -1306,13 +1355,18 @@ function App() {
       const start = initial.boxes.find((item) => item.id === box.id)
       return start ? { ...box, x: start.x + dx / chartBounds.plotWidth * 100, y: start.y - dy / chartBounds.plotHeight * 100 } : box
     }))
+    setImages((current) => current.map((image) => {
+      if (!ids.includes(`image:${image.id}`)) return image
+      const start = initial.images.find((item) => item.id === image.id)
+      return start ? { ...image, x: start.x + dx / chartBounds.plotWidth * 100, y: start.y - dy / chartBounds.plotHeight * 100 } : image
+    }))
   }
 
   const centerTexts = (selection: string[], axis: 'x' | 'y') => {
     const ids = expandTextSelection(selection, textGroups)
     const bounds = unionRects(layoutRectangles().filter((item) => ids.includes(item.id)).map((item) => item.rect))
     if (!bounds) {
-      setError('Den valda texten kan inte placeras. Kontrollera att den är synlig i figuren.')
+      setError('Det valda objektet kan inte placeras. Kontrollera att det är synligt i figuren.')
       return
     }
     const dx = axis === 'x' ? chartBounds.width / 2 - (bounds.x + bounds.width / 2) : 0
@@ -1320,23 +1374,24 @@ function App() {
     moveTexts(ids, dx, dy, textPositions())
   }
 
-  const updateTextBoxPosition = (box: ChartText, update: { x?: number; y?: number; size?: number }) => {
-    if (update.x !== undefined || update.y !== undefined) {
-      const dx = ((update.x ?? box.x) - box.x) / 100 * chartBounds.plotWidth
-      const dy = (box.y - (update.y ?? box.y)) / 100 * chartBounds.plotHeight
-      moveTexts(expandTextSelection([`box:${box.id}`], textGroups), dx, dy, textPositions())
-    }
-    if (update.size !== undefined) setTextBoxes((current) => current.map((item) => item.id === box.id ? { ...item, size: update.size ?? item.size } : item))
-  }
-
-  const centerImage = (image: ChartImage) => {
-    const rect = layoutRectangles().find((item) => item.id === `image:${image.id}`)?.rect
-    if (!rect) {
-      setError('Bilden kan inte placeras. Kontrollera att den är synlig i figuren.')
-      return
-    }
-    const dx = chartBounds.width / 2 - (rect.x + rect.width / 2)
-    setImages((current) => current.map((item) => item.id === image.id ? { ...item, x: item.x + dx / chartBounds.plotWidth * 100 } : item))
+  const selectLayoutObject = (id: string, additive: boolean, clientX: number, clientY: number) => {
+    const card = chartCardRef.current?.getBoundingClientRect()
+    if (!card) return
+    const clicked = expandTextSelection([id], textGroups)
+    const selection = additive
+      ? clicked.every((item) => selectedTexts.includes(item))
+        ? selectedTexts.filter((item) => !clicked.includes(item))
+        : [...new Set([...selectedTexts, ...clicked])]
+      : clicked
+    setSelectedTexts(selection)
+    setSelectedImage(selection.length === 1 && selection[0].startsWith('image:') ? selection[0].slice(6) : null)
+    setSeriesPopup(null)
+    setTitlePopup(null)
+    setElementPopup(selection.length ? {
+      id,
+      x: Math.max(8, Math.min(clientX - card.left + 12, card.width - 244)),
+      y: Math.max(8, Math.min(clientY - card.top + 12, card.height - 180)),
+    } : null)
   }
 
   const startTextDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -1345,6 +1400,7 @@ function App() {
     if (!annotation) return
     const id = textElementId(Number(annotation.getAttribute('data-index')))
     if (!id) return
+    if (event.ctrlKey || event.metaKey) return
     if (id.startsWith('box:')) {
       setSeriesPopup(null)
       setTitlePopup(null)
@@ -1405,17 +1461,22 @@ function App() {
   const startImageDrag = (event: ReactPointerEvent<HTMLElement>, image: ChartImage, handle: ImageHandle) => {
     event.preventDefault()
     event.stopPropagation()
-    setSelectedImage(image.id)
     setSeriesPopup(null)
     setTitlePopup(null)
+    if (handle === 'move') {
+      selectLayoutObject(`image:${image.id}`, event.ctrlKey || event.metaKey, event.clientX, event.clientY)
+      if (event.ctrlKey || event.metaKey) return
+    }
     const target = event.currentTarget
     target.setPointerCapture(event.pointerId)
     const startX = event.clientX
     const startY = event.clientY
     const rects = layoutRectangles()
     const imageId = `image:${image.id}`
-    const bounds = rects.find((item) => item.id === imageId)?.rect
-    const others = rects.filter((item) => item.id !== imageId).map((item) => item.rect)
+    const ids = handle === 'move' ? expandTextSelection([imageId], textGroups) : [imageId]
+    const initial = textPositions()
+    const bounds = unionRects(rects.filter((item) => ids.includes(item.id)).map((item) => item.rect))
+    const others = rects.filter((item) => !ids.includes(item.id)).map((item) => item.rect)
     const move = (pointer: PointerEvent) => {
       let offsetX = pointer.clientX - startX
       let offsetY = pointer.clientY - startY
@@ -1427,6 +1488,10 @@ function App() {
       } else setLayoutGuides([])
       const dx = offsetX / plotSize.width * 100
       const dy = offsetY / plotSize.height * 100
+      if (handle === 'move') {
+        moveTexts(ids, offsetX, offsetY, initial)
+        return
+      }
       const round = (value: number) => Math.round(value * 10) / 10
       const verticalDelta = dy * plotSize.height / plotSize.width * image.width / image.height
       const change = handle === 'left' ? -dx : handle === 'top' ? -verticalDelta : handle === 'bottom' ? verticalDelta : dx
@@ -1434,7 +1499,6 @@ function App() {
       const sizeChange = size - image.size
       setImages((current) => current.map((item) => {
         if (item.id !== image.id) return item
-        if (handle === 'move') return { ...item, x: round(image.x + dx), y: round(image.y - dy) }
         return {
           ...item,
           size,
@@ -1509,6 +1573,15 @@ function App() {
     setTextGroups((current) => current.map((group) => group.filter((item) => item !== key)).filter((group) => group.length > 1))
   }
 
+  const removeImage = (id: string) => {
+    const key = `image:${id}`
+    setImages((current) => current.filter((item) => item.id !== id))
+    setSelectedTexts((current) => current.filter((item) => item !== key))
+    setTextGroups((current) => current.map((group) => group.filter((item) => item !== key)).filter((group) => group.length > 1))
+    setSelectedImage(null)
+    setElementPopup(null)
+  }
+
   const missingCellCount = dataset
     ? dataset.rows.reduce(
         (total, row) => total + dataset.columns.filter((column) => row[column] === null).length,
@@ -1520,6 +1593,10 @@ function App() {
   const exportChart = async () => {
     if (activeTab !== 'chart') {
       setError('Öppna fliken Diagram innan du exporterar en figur.')
+      return
+    }
+    if (chartType === 'bar' && repeatedBarPositions) {
+      setError(chartUnavailableReason('bar'))
       return
     }
     if (!chartRef.current) {
@@ -1546,42 +1623,39 @@ function App() {
           [`annotations[${textBoxes.length + index}].y`, position.y],
         ])))
         const ids = [...textBoxes.map((box) => `box:${box.id}`), 'title', 'subtitle']
-        const sets = [...textGroups, ...ids.filter((id) => !textGroups.some((group) => group.includes(id))).map((id) => [id])]
+        const imageIds = images.map((image) => `image:${image.id}`)
+        const exportImages = exportNode.querySelectorAll('.imagelayer image')
+        const sets = [...textGroups, ...[...ids, ...imageIds].filter((id) => !textGroups.some((group) => group.includes(id))).map((id) => [id])]
         const corrections: Record<string, number> = {}
         for (const group of sets) {
           if (group.length === 1 && ((group[0] === 'title' && !titlePosition) || (group[0] === 'subtitle' && !subtitlePosition))) continue
           const preview = unionRects(previewRects.filter((item) => group.includes(item.id)).map((item) => item.rect))
           const exported = unionRects(group.flatMap((id) => {
             const index = ids.indexOf(id)
-            const element = exportNode.querySelector(`.annotation[data-index="${index}"]`)
+            const imageIndex = imageIds.indexOf(id)
+            const element = imageIndex >= 0 ? exportImages[imageIndex] : exportNode.querySelector(`.annotation[data-index="${index}"]`)
             if (!element) return []
             const item = element.getBoundingClientRect()
-            return [{ x: item.left - graphRect.left, y: item.top - graphRect.top, width: item.width, height: item.height }]
+            const height = imageIndex >= 0 ? item.width * images[imageIndex].height / images[imageIndex].width : item.height
+            return [{ x: item.left - graphRect.left, y: item.top - graphRect.top, width: item.width, height }]
           }))
           if (!preview || !exported) continue
           const dx = (preview.x + preview.width / 2) / chartBounds.width * bounds.width - (exported.x + exported.width / 2)
           const dy = (preview.y + preview.height / 2) / chartBounds.height * bounds.height - (exported.y + exported.height / 2)
           for (const id of group) {
             const index = ids.indexOf(id)
+            const imageIndex = imageIds.indexOf(id)
+            if (imageIndex >= 0) {
+              corrections[`images[${imageIndex}].x`] = layout.images[imageIndex].x + dx / bounds.plotWidth
+              corrections[`images[${imageIndex}].y`] = layout.images[imageIndex].y - dy / bounds.plotHeight
+              continue
+            }
             if (index < 0) continue
             const annotation = index < textBoxes.length ? layout.annotations[index] : positions[index - textBoxes.length]
             corrections[`annotations[${index}].x`] = annotation.x + dx / bounds.plotWidth
             corrections[`annotations[${index}].y`] = annotation.y - dy / bounds.plotHeight
           }
         }
-        const exportImages = exportNode.querySelectorAll('.imagelayer image')
-        images.forEach((image, index) => {
-          const preview = previewRects.find((item) => item.id === `image:${image.id}`)?.rect
-          const element = exportImages[index]
-          if (!preview || !element) return
-          const rect = element.getBoundingClientRect()
-          const width = rect.width
-          const height = width * image.height / image.width
-          const dx = (preview.x + preview.width / 2) / chartBounds.width * bounds.width - (rect.left - graphRect.left + width / 2)
-          const dy = (preview.y + preview.height / 2) / chartBounds.height * bounds.height - (rect.top - graphRect.top + height / 2)
-          corrections[`images[${index}].x`] = layout.images[index].x + dx / bounds.plotWidth
-          corrections[`images[${index}].y`] = layout.images[index].y - dy / bounds.plotHeight
-        })
         if (Object.keys(corrections).length) await Plotly.relayout(exportNode, corrections)
         await Plotly.downloadImage(exportNode, {
           format: 'png',
@@ -1701,8 +1775,10 @@ function App() {
                   <button aria-label="Diagraminställningar"><Settings2 size={15} /></button>
                 </div>
                 <div className="preview-chart">
-                  <div className="preview-title">Arbetstrivsel över tid <span>↗</span></div>
-                  <div className="preview-subtitle">Genomsnittlig arbetstrivsel per år</div>
+                  <div className="preview-heading">
+                    <div><div className="preview-title">Arbetstrivsel över tid</div><div className="preview-subtitle">Genomsnitt per år · skala 0–100</div></div>
+                    <div className="brand preview-logo" aria-label="DataAnalyzer"><span className="brand-mark"><BarChart3 size={15} strokeWidth={2.2} /></span><span>data<span className="brand-light">analyzer</span></span></div>
+                  </div>
                   <svg viewBox="0 0 500 230" role="img" aria-label="Exempel på linjediagram med resultat som ökar över tid">
                     <line x1="42" y1="35" x2="42" y2="188" className="chart-axis" />
                     <line x1="42" y1="188" x2="470" y2="188" className="chart-axis" />
@@ -1710,10 +1786,12 @@ function App() {
                     <line x1="42" y1="110" x2="470" y2="110" className="chart-grid" />
                     <line x1="42" y1="70" x2="470" y2="70" className="chart-grid" />
                     <text x="12" y="153">60</text><text x="12" y="113">70</text><text x="12" y="73">80</text>
-                    <polyline points="68,130 163,112 258,96 353,79 448,56" className="chart-line chart-line-a" />
-                    <polyline points="68,147 163,134 258,119 353,103 448,87" className="chart-line chart-line-b" />
-                    <g className="chart-points-a"><circle cx="68" cy="130" r="4" /><circle cx="163" cy="112" r="4" /><circle cx="258" cy="96" r="4" /><circle cx="353" cy="79" r="4" /><circle cx="448" cy="56" r="4" /></g>
-                    <g className="chart-points-b"><circle cx="68" cy="147" r="4" /><circle cx="163" cy="134" r="4" /><circle cx="258" cy="119" r="4" /><circle cx="353" cy="103" r="4" /><circle cx="448" cy="87" r="4" /></g>
+                    <polyline points="68,130 163,110 258,94 353,78 448,54" className="chart-line chart-line-a" />
+                    <polyline points="68,146 163,134 258,118 353,102 448,86" className="chart-line chart-line-b" />
+                    <g className="chart-points-a"><circle cx="68" cy="130" r="4" /><circle cx="163" cy="110" r="4" /><circle cx="258" cy="94" r="4" /><circle cx="353" cy="78" r="4" /><circle cx="448" cy="54" r="4" /></g>
+                    <g className="chart-points-b"><circle cx="68" cy="146" r="4" /><circle cx="163" cy="134" r="4" /><circle cx="258" cy="118" r="4" /><circle cx="353" cy="102" r="4" /><circle cx="448" cy="86" r="4" /></g>
+                    <g className="preview-labels preview-labels-a" textAnchor="middle"><text x="68" y="120">65</text><text x="163" y="100">70</text><text x="258" y="84">74</text><text x="353" y="68">78</text><text x="448" y="44">84</text></g>
+                    <g className="preview-labels preview-labels-b" textAnchor="middle"><text x="68" y="162">61</text><text x="163" y="150">64</text><text x="258" y="134">68</text><text x="353" y="118">72</text><text x="448" y="102">76</text></g>
                     <text x="58" y="209">2020</text><text x="153" y="209">2021</text><text x="248" y="209">2022</text><text x="343" y="209">2023</text><text x="438" y="209">2024</text>
                   </svg>
                   <div className="chart-legend"><span><i className="legend-a" /> Kvinnor</span><span><i className="legend-b" /> Män</span></div>
@@ -1750,7 +1828,7 @@ function App() {
             <div className="workspace-title"><span className="workspace-status" /> NY ANALYS <ChevronDown size={14} /></div>
             <div className="topline-spacer" />
             <button className="button button-outline button-small" onClick={exportData} disabled={!dataset}><ArrowDownToLine size={15} /> Exportera data</button>
-            <button className="button button-dark button-small" onClick={() => void exportChart()} disabled={!dataset || activeTab !== 'chart'}><ArrowDownToLine size={15} /> Exportera figur</button>
+            <button className="button button-dark button-small" onClick={() => void exportChart()} disabled={!dataset || activeTab !== 'chart' || (chartType === 'bar' && repeatedBarPositions)}><ArrowDownToLine size={15} /> Exportera figur</button>
           </div>
 
           {!dataset ? (
@@ -1795,14 +1873,13 @@ function App() {
                     <div className="panel-section">
                       <div className="field-section-title"><span>1. Välj variabler och sammanfattning</span></div>
                       <p className="field-help">Diagrammet uppdateras direkt när du ändrar dina val.</p>
-                      <label className="field-label">Visa längs den vågräta axeln<select value={xColumn} onChange={(event) => {
+                      <label className="field-label">Visa längs den {swapAxes ? 'lodräta' : 'vågräta'} axeln<select value={xColumn} onChange={(event) => {
                         const nextX = event.target.value
                         setXColumn(nextX)
                         setXLabel(nextX)
                         if (!titleCustomized) setTitle(suggestChartTitle(chartType, valueColumn, nextX))
                         if (nextX === groupColumn) {
                           setGroupColumn('')
-                          setAggregation('none')
                         }
                         if (nextX === valueColumn && valueOptions.find((column) => column !== nextX)) setValueColumn(valueOptions.find((column) => column !== nextX) ?? valueColumn)
                       }}>{dataset.columns.filter((column) => column !== valueColumn || dataset.columns.length === 1).map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
@@ -1813,7 +1890,6 @@ function App() {
                         if (!titleCustomized) setTitle(suggestChartTitle(chartType, nextValue, xColumn))
                         if (nextValue === groupColumn) {
                           setGroupColumn('')
-                          setAggregation('none')
                         }
                       }}>{valueOptions.map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
                       <label className="field-label">Dela upp efter <span className="optional">valfritt</span><select value={groupColumn} onChange={(event) => {
@@ -1821,13 +1897,8 @@ function App() {
                         setGroupColumn(nextGroup)
                         setSelectedSeries('')
                         setSeriesStyles({})
-                        setAggregation((current) => {
-                          if (!nextGroup) return 'none'
-                          if (current === 'none') return numericColumns.length ? 'mean' : 'count'
-                          return current
-                        })
                       }}><option value="">Ingen uppdelning</option>{dataset.columns.filter((column) => column !== xColumn && column !== valueColumn).map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
-                      {groupColumn ? <label className="field-label">Hur ska värden sammanfattas?<select value={aggregation} onChange={(event) => {
+                      <label className="field-label">Hur ska värden sammanfattas?<select value={aggregation} onChange={(event) => {
                         const nextAggregation = event.target.value as Aggregation
                         setAggregation(nextAggregation)
                         if (nextAggregation !== 'count' && !numericColumns.includes(valueColumn) && numericColumns[0]) setValueColumn(numericColumns[0])
@@ -1835,7 +1906,7 @@ function App() {
                           setChartType('bar')
                           if (!titleCustomized) setTitle(suggestChartTitle('bar', valueColumn, xColumn))
                         }
-                      }}>{aggregations.filter((item) => numericColumns.length || item.value === 'none' || item.value === 'count').map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select><small className="field-hint">{aggregationHelp[aggregation]}</small></label> : <p className="field-help aggregation-note">Alla rader visas. Välj en grupperingsvariabel för att sammanfatta värden.</p>}
+                      }}>{aggregations.filter((item) => numericColumns.length || item.value === 'none' || item.value === 'count').map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select><small className="field-hint">{aggregationHelp[aggregation]}</small></label>
                     </div>
                     <div className="panel-divider" />
                     <div className="panel-section chart-selection">
@@ -1863,7 +1934,7 @@ function App() {
                               return <button key={value} className={chartType === value ? 'chart-type active' : 'chart-type'} aria-pressed={chartType === value} onClick={() => selectChartType(value)} disabled={Boolean(unavailableReason)} title={unavailableReason || description}>
                                 <Icon size={value === 'scatter' ? 12 : 17} fill={value === 'scatter' ? 'currentColor' : 'none'} />
                                 <span>{label}</span>
-                                {recommendedCharts.has(value) && <small className="chart-recommendation">Rekommenderas</small>}
+                                {recommendedCharts.has(value) && !unavailableReason && <small className="chart-recommendation">Rekommenderas</small>}
                                 {unavailableReason && <small className="chart-unavailable">{unavailableReason}</small>}
                                 {!unavailableReason && warning && <small className="chart-unavailable">{warning}</small>}
                               </button>
@@ -1912,6 +1983,9 @@ function App() {
                 {activeTab === 'chart' ? (
                 <div className="chart-editor">
                     <div className="chart-preview">
+                    <div className="chart-toolbar">
+                      <button type="button" className="icon-button" aria-label="Byt plats på axlarna" title="Byt plats på axlarna" aria-pressed={swapAxes} onClick={() => setSwapAxes((current) => !current)}><ArrowLeftRight size={17} /></button>
+                    </div>
                     <div ref={chartCardRef} className={titleMargin > 84 ? 'chart-card chart-card-large-title' : 'chart-card'} onPointerDownCapture={startTextDrag} onClickCapture={(event) => {
                       if (suppressChartClick.current) {
                         suppressChartClick.current = false
@@ -1924,6 +1998,13 @@ function App() {
                       const annotation = target.closest('.annotation')
                       const annotationIndex = annotation ? Number(annotation.getAttribute('data-index')) : -1
                       const kind: TitleKind | null = annotationIndex === textBoxes.length ? 'title' : annotationIndex === textBoxes.length + 1 ? 'subtitle' : null
+                      const objectId = annotation ? textElementId(annotationIndex) : ''
+                      if (objectId && (event.ctrlKey || event.metaKey)) {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        selectLayoutObject(objectId, true, event.clientX, event.clientY)
+                        return
+                      }
                       if (event.detail >= 2 && chartRef.current && chartCardRef.current) {
                         const box = textBoxes[annotationIndex]
                         if (annotation && (box || kind)) {
@@ -1940,7 +2021,18 @@ function App() {
                         }
                       }
                       if (annotation && kind) {
-                        selectTitleFromChart(kind, annotation, event.clientX)
+                        const selected = expandTextSelection([kind], textGroups)
+                        if (selected.length > 1) selectLayoutObject(kind, false, event.clientX, event.clientY)
+                        else {
+                          setSelectedTexts(selected)
+                          setSelectedImage(null)
+                          setElementPopup(null)
+                          selectTitleFromChart(kind, annotation, event.clientX)
+                        }
+                        return
+                      }
+                      if (objectId) {
+                        selectLayoutObject(objectId, false, event.clientX, event.clientY)
                         return
                       }
                       lastChartClick.current = { x: event.clientX, y: event.clientY }
@@ -1971,17 +2063,20 @@ function App() {
                           />
                         </Suspense>
                       ) : (
-                        <div className="chart-empty"><BarChart3 size={26} /><h3>Välj kolumner som passar diagrammet</h3><p>Kontrollera datatyperna och välj ett numeriskt värde att mäta.</p></div>
+                        <div className="chart-empty"><BarChart3 size={26} /><h3>{chartType === 'bar' && repeatedBarPositions && aggregation === 'none' ? 'Välj en sammanfattning' : 'Välj kolumner som passar diagrammet'}</h3><p>{chartType === 'bar' && repeatedBarPositions ? chartUnavailableReason('bar') : 'Kontrollera datatyperna och välj ett numeriskt värde att mäta.'}</p></div>
                       )}
-                      {layoutGuides.length > 0 && <svg className="layout-guides" style={{ left: guideOrigin.left, top: guideOrigin.top }} width={chartBounds.width} height={chartBounds.height} aria-hidden="true">
+                      {plotData.length > 0 && layoutGuides.length > 0 && <svg className="layout-guides" style={{ left: guideOrigin.left, top: guideOrigin.top }} width={chartBounds.width} height={chartBounds.height} aria-hidden="true">
                         {layoutGuides.map((guide) => guide.axis === 'x'
                           ? <line key="x" x1={guide.position} x2={guide.position} y1={0} y2={chartBounds.height} />
                           : <line key="y" x1={0} x2={chartBounds.width} y1={guide.position} y2={guide.position} />)}
                       </svg>}
-                      {images.map((image, index) => {
+                      {plotData.length > 0 && textRects.filter((item) => selectedTexts.includes(item.id)).map((item) => (
+                        <div key={item.id} className="layout-selection-outline" style={{ left: guideOrigin.left + item.rect.x, top: guideOrigin.top + item.rect.y, width: item.rect.width, height: item.rect.height }} />
+                      ))}
+                      {plotData.length > 0 && images.map((image, index) => {
                         const rect = imageRects[index]
                         if (!rect) return null
-                        return <div key={image.id} className={`chart-image-overlay${selectedImage === image.id ? ' selected' : ''}`} style={{ ...rect, height: rect.width * image.height / image.width }}>
+                        return <div key={image.id} className={`chart-image-overlay${selectedImage === image.id || selectedTexts.includes(`image:${image.id}`) ? ' selected' : ''}`} style={{ ...rect, height: rect.width * image.height / image.width }}>
                           <button className="chart-image-move" aria-label={`Flytta bild ${index + 1}`} onPointerDown={(event) => startImageDrag(event, image, 'move')} />
                           {selectedImage === image.id && <>
                             {([['left', 'vänster'], ['right', 'höger'], ['top', 'överkant'], ['bottom', 'underkant']] as const).map(([handle, label]) => <button key={handle} className={`chart-image-edge ${handle}`} aria-label={`Ändra bild ${index + 1} från ${label}`} onPointerDown={(event) => startImageDrag(event, image, handle)} />)}
@@ -1989,7 +2084,7 @@ function App() {
                           </>}
                         </div>
                       })}
-                      {editingText && <textarea className="chart-text-editor" aria-label={editingText.kind === 'box' ? 'Redigera text i figuren' : editingText.kind === 'title' ? 'Redigera rubrik i figuren' : 'Redigera underrubrik i figuren'} autoFocus style={{ left: editingText.left, top: editingText.top }} value={editingText.text} onChange={(event) => setEditingText({ ...editingText, text: event.target.value })} onBlur={() => {
+                      {plotData.length > 0 && editingText && <textarea className="chart-text-editor" aria-label={editingText.kind === 'box' ? 'Redigera text i figuren' : editingText.kind === 'title' ? 'Redigera rubrik i figuren' : 'Redigera underrubrik i figuren'} autoFocus style={{ left: editingText.left, top: editingText.top }} value={editingText.text} onChange={(event) => setEditingText({ ...editingText, text: event.target.value })} onBlur={() => {
                         if (editingText.kind === 'box') setTextBoxes((current) => current.map((box) => box.id === editingText.id ? { ...box, text: editingText.text } : box))
                         else if (editingText.kind === 'title') { setTitle(editingText.text); setTitleCustomized(true) }
                         else setSubtitle(editingText.text)
@@ -2002,7 +2097,7 @@ function App() {
                           <button className="popover-more" onClick={() => { setSelectedSeries(seriesPopup.name); setAppearanceTab('groups'); setSeriesPopup(null); appearanceRef.current?.scrollTo({ top: 0 }) }}>Fler gruppinställningar</button>
                         </section>
                       )}
-                      {titlePopup && (
+                      {plotData.length > 0 && titlePopup && !multiSelectModifier && (
                         <section ref={popupRef} className="series-popover" role="dialog" aria-label={titlePopup.kind === 'title' ? 'Ändra rubrik' : 'Ändra underrubrik'} style={{ left: titlePopup.x, [titlePopup.edge]: titlePopup.offset, maxHeight: titlePopup.maxHeight }}>
                           <div className="series-popover-heading">
                             <strong>{titlePopup.kind === 'title' ? 'Rubrik' : 'Underrubrik'}</strong>
@@ -2013,6 +2108,32 @@ function App() {
                             </div>
                           </div>
                           {renderTitleStyleControls(titlePopup.kind)}
+                          <label className="check-label"><input type="checkbox" checked={snapEnabled} onChange={(event) => setSnapEnabled(event.target.checked)} /><span>Stödlinjer och snäppning</span></label>
+                          <p className="field-help">Ctrl-klicka för att markera flera objekt.</p>
+                        </section>
+                      )}
+                      {plotData.length > 0 && elementPopup && !multiSelectModifier && selectedTexts.length > 0 && (
+                        <section ref={popupRef} className="series-popover" role="dialog" aria-label="Placera objekt" style={{ left: elementPopup.x, top: elementPopup.y }}>
+                          <div className="series-popover-heading">
+                            <strong>{selectedTexts.length > 1 ? `${selectedTexts.length} objekt markerade` : elementPopup.id.startsWith('image:') ? 'Bild' : 'Textruta'}</strong>
+                            <div className="title-popover-actions">
+                              <button type="button" className="icon-button" aria-label="Centrera markering vågrätt" title="Centrera vågrätt" onClick={() => centerTexts(selectedTexts, 'x')}><AlignHorizontalJustifyCenter size={15} /></button>
+                              <button type="button" className="icon-button" aria-label="Centrera markering lodrätt" title="Centrera lodrätt" onClick={() => centerTexts(selectedTexts, 'y')}><AlignVerticalJustifyCenter size={15} /></button>
+                              {(elementPopup.id === 'title' || elementPopup.id === 'subtitle') && titleResetButton(elementPopup.id)}
+                              <button type="button" className="icon-button" aria-label="Stäng objektrutan" onClick={() => { setElementPopup(null); setSelectedTexts([]); setSelectedImage(null) }}><X size={15} /></button>
+                            </div>
+                          </div>
+                          {selectedTexts.length > 1 && <button type="button" className="button button-outline button-small" onClick={() => setTextGroups((current) => groupTexts(selectedTexts, current))}>Gruppera</button>}
+                          {textGroups.some((group) => group.some((id) => selectedTexts.includes(id))) && <button type="button" className="button button-outline button-small" onClick={() => setTextGroups((current) => ungroupTexts(selectedTexts, current))}>Dela upp grupp</button>}
+                          {(elementPopup.id === 'title' || elementPopup.id === 'subtitle') && renderTitleStyleControls(elementPopup.id)}
+                          {textBoxes.filter((box) => `box:${box.id}` === elementPopup.id && selectedTexts.length === 1).map((box) => (
+                            <div key={box.id}>
+                              <ColorField label="Textfärg" hexLabel="HEX-kod för text" value={box.color} onChange={(color) => setTextBoxes((current) => current.map((item) => item.id === box.id ? { ...item, color } : item))} />
+                              <label className="field-label">Storlek: {box.size}<input aria-label="Textstorlek" type="range" min="8" max="48" step="0.1" value={box.size} onChange={(event) => { const size = Number(event.target.value); setTextBoxes((current) => current.map((item) => item.id === box.id ? { ...item, size } : item)) }} /></label>
+                            </div>
+                          ))}
+                          <label className="check-label"><input type="checkbox" checked={snapEnabled} onChange={(event) => setSnapEnabled(event.target.checked)} /><span>Stödlinjer och snäppning</span></label>
+                          <p className="field-help">Ctrl-klicka för att markera flera objekt. Håll Alt nedtryckt för att flytta utan snäppning.</p>
                         </section>
                       )}
                     </div>
@@ -2070,7 +2191,7 @@ function App() {
                     </div>
                     </div>
                     <aside ref={appearanceRef} className="appearance-panel" aria-label="Anpassa figuren">
-                      <div className="appearance-heading"><Settings2 size={16} /><div><h2>Anpassa figuren</h2><p>Ändringarna visas direkt</p></div></div>
+                      <div className="appearance-heading"><Settings2 size={16} /><div><h2>Anpassa figuren</h2></div></div>
                       <div className="appearance-tabs" role="tablist" aria-label="Inställningar för figuren">
                         {([{ value: 'overview', label: 'Översikt' }, { value: 'groups', label: 'Grupper' }, { value: 'elements', label: 'Element' }] as const).map((tab) => <button key={tab.value} role="tab" aria-selected={appearanceTab === tab.value} className={appearanceTab === tab.value ? 'active' : ''} onClick={() => setAppearanceTab(tab.value)}>{tab.label}</button>)}
                       </div>
@@ -2078,9 +2199,9 @@ function App() {
                         <details className="advanced-settings overview-section">
                           <summary>Rubriker <ChevronDown size={14} /></summary>
                           <div className="overview-section-fields">
-                            <div className="title-input-field field-label"><div className="title-input-heading"><label htmlFor="chart-title-input">Rubrik</label><div className="title-popover-actions">{centerTextButtons('title', 'rubrik')}{titleResetButton('title')}</div></div><input id="chart-title-input" value={title} onChange={(event) => { setTitle(event.target.value); setTitleCustomized(true) }} /></div>
+                            <div className="title-input-field field-label"><div className="title-input-heading"><label htmlFor="chart-title-input">Rubrik</label></div><input id="chart-title-input" value={title} onChange={(event) => { setTitle(event.target.value); setTitleCustomized(true) }} /></div>
                             {renderTitleStyleControls('title')}
-                            <div className="title-input-field field-label"><div className="title-input-heading"><label htmlFor="chart-subtitle-input">Underrubrik</label><div className="title-popover-actions">{centerTextButtons('subtitle', 'underrubrik')}{titleResetButton('subtitle')}</div></div><input id="chart-subtitle-input" value={subtitle} onChange={(event) => setSubtitle(event.target.value)} placeholder="Valfri underrubrik" /></div>
+                            <div className="title-input-field field-label"><div className="title-input-heading"><label htmlFor="chart-subtitle-input">Underrubrik</label></div><input id="chart-subtitle-input" value={subtitle} onChange={(event) => setSubtitle(event.target.value)} placeholder="Valfri underrubrik" /></div>
                             {renderTitleStyleControls('subtitle')}
                             <p className="field-help">Dra rubrikerna för att flytta dem eller dubbelklicka för att ändra texten.</p>
                           </div>
@@ -2088,18 +2209,18 @@ function App() {
                         <details className="advanced-settings overview-section">
                           <summary>Etiketter <ChevronDown size={14} /></summary>
                           <div className="overview-section-fields">
-                            <label className="field-label">Etikett för x-axel<input id="chart-x-input" value={currentXLabel} onChange={(event) => { if (chartType === 'histogram') setHistogramXLabel(event.target.value); else if (chartType === 'box') setBoxXLabel(event.target.value); else setXLabel(event.target.value) }} /></label>
-                            <label className="field-label">Etikett för y-axel<input id="chart-y-input" value={currentYLabel} onChange={(event) => { if (chartType === 'histogram') setHistogramYLabel(event.target.value); else setYLabel(event.target.value) }} /></label>
+                            <label className="field-label">Etikett för x-axel<input id="chart-x-input" value={currentXLabel} onChange={(event) => (swapAxes ? updateOriginalYLabel : updateOriginalXLabel)(event.target.value)} /></label>
+                            <label className="field-label">Etikett för y-axel<input id="chart-y-input" value={currentYLabel} onChange={(event) => (swapAxes ? updateOriginalXLabel : updateOriginalYLabel)(event.target.value)} /></label>
                             <ColorField label="Färg på axelrubriker" hexLabel="HEX-kod för axelrubriker" value={axisTitleColor} onChange={setAxisTitleColor} />
                             <ColorField label="Färg på axelvärden" hexLabel="HEX-kod för axelvärden" value={axisTickColor} onChange={setAxisTickColor} />
                             <ColorField label="Färg på värdeetiketter" hexLabel="HEX-kod för värdeetiketter" value={valueLabelColor} onChange={setValueLabelColor} />
                           </div>
                         </details>
                         <details className="advanced-settings overview-section">
-                          <summary>Y-axel <ChevronDown size={14} /></summary>
+                          <summary>{swapAxes ? 'X-axel' : 'Y-axel'} <ChevronDown size={14} /></summary>
                           <div className="overview-section-fields">
                             <div className="axis-limits" onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); applyYAxisLimits() } }}>
-                              <div className="field-section-title">Y-axelns gränser</div>
+                              <div className="field-section-title">{swapAxes ? 'X-axelns' : 'Y-axelns'} gränser</div>
                               <div className="two-fields">
                                 <label className="field-label">Lägsta värde<input inputMode="decimal" value={yMinimum} onChange={(event) => { setYMinimum(event.target.value); setAxisError('') }} onBlur={applyYAxisLimits} placeholder="Auto" /></label>
                                 <label className="field-label">Högsta värde<input inputMode="decimal" value={yMaximum} onChange={(event) => { setYMaximum(event.target.value); setAxisError('') }} onBlur={applyYAxisLimits} placeholder="Auto" /></label>
@@ -2128,41 +2249,21 @@ function App() {
                       </div>}
                       {appearanceTab === 'elements' && <div className="settings-fields">
                         <ColorField label="Bakgrundsfärg" hexLabel="HEX-kod för bakgrund" value={backgroundColor} onChange={setBackgroundColor} />
-                        <div className="element-section">
-                          <div className="field-section-title">Placera och gruppera text</div>
-                          <p className="field-help">Markera text för att centrera den i hela figuren eller gruppera flera texter. Grupperade texter flyttas tillsammans.</p>
-                          {[
-                            { id: 'title', label: 'Rubrik', visible: Boolean(title) },
-                            { id: 'subtitle', label: 'Underrubrik', visible: Boolean(subtitle) },
-                            ...textBoxes.map((box, index) => ({ id: `box:${box.id}`, label: `Textruta ${index + 1}`, visible: Boolean(box.text) })),
-                          ].map((item) => {
-                            const groupIndex = textGroups.findIndex((group) => group.includes(item.id))
-                            return <label className="check-label" key={item.id}><input type="checkbox" disabled={!item.visible} checked={selectedTexts.includes(item.id)} onChange={(event) => setSelectedTexts((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} /><span>{item.label}{groupIndex >= 0 ? ` · Grupp ${groupIndex + 1}` : ''}</span></label>
-                          })}
-                          <div className="layout-actions">
-                            <button className="button button-outline button-small" disabled={!selectedTexts.length} onClick={() => centerTexts(selectedTexts, 'x')}>Centrera vågrätt</button>
-                            <button className="button button-outline button-small" disabled={!selectedTexts.length} onClick={() => centerTexts(selectedTexts, 'y')}>Centrera lodrätt</button>
-                            <button className="button button-outline button-small" disabled={selectedTexts.length < 2} onClick={() => setTextGroups((current) => groupTexts(selectedTexts, current))}>Gruppera</button>
-                            <button className="button button-outline button-small" disabled={!textGroups.some((group) => group.some((id) => selectedTexts.includes(id)))} onClick={() => setTextGroups((current) => ungroupTexts(selectedTexts, current))}>Dela upp grupp</button>
-                          </div>
-                          <label className="check-label"><input type="checkbox" checked={snapEnabled} onChange={(event) => setSnapEnabled(event.target.checked)} /><span>Stödlinjer och snäppning</span></label>
-                          <p className="field-help">Håll Alt nedtryckt för att tillfälligt flytta utan snäppning.</p>
-                        </div>
                         <div className="element-section"><div className="field-section-title">Bilder och logotyper</div><button className="button button-outline button-small" onClick={() => imageInput.current?.click()}><Plus size={14} /> Lägg till bild</button>
                           <p className="field-help">Dra bilden i figuren och dra i en kant eller ett hörn för att ändra storlek.</p>
                           {images.map((image, index) => <div className="element-item" key={image.id}>
-                            <div className="element-item-heading"><strong>Bild {index + 1}: {image.name}</strong><div className="title-popover-actions"><button className="icon-button title-reset" aria-label={`Centrera bild ${index + 1} vågrätt`} title={`Centrera bild ${index + 1} vågrätt`} onClick={() => centerImage(image)}><AlignHorizontalJustifyCenter size={15} /></button><button className="icon-button" aria-label={`Ta bort bild ${index + 1}`} onClick={() => setImages((current) => current.filter((item) => item.id !== image.id))}><X size={15} /></button></div></div>
-                            <PositionControls label={`Bild ${index + 1}`} x={image.x} y={image.y} size={image.size} minSize={1} maxSize={Math.max(200, image.size)} onChange={(update) => setImages((current) => current.map((item) => item.id === image.id ? { ...item, ...update } : item))} />
+                            <div className="element-item-heading"><strong>Bild {index + 1}: {image.name}</strong><button className="icon-button" aria-label={`Ta bort bild ${index + 1}`} onClick={() => removeImage(image.id)}><X size={15} /></button></div>
+                            <label className="field-label">Storlek: {image.size}<input aria-label={`Bild ${index + 1}, storlek`} type="range" min="1" max={Math.max(200, image.size)} step="0.1" value={image.size} onChange={(event) => { const size = Number(event.target.value); setImages((current) => current.map((item) => item.id === image.id ? { ...item, size } : item)) }} /></label>
                             <button className="button button-outline button-small" onClick={() => setCropImage(cropImage === image.id ? null : image.id)}>Beskär bild {index + 1}</button>
                             {cropImage === image.id && <ImageCrop key={image.id} source={image.original} crop={image.crop} onCancel={() => setCropImage(null)} onApply={(source, width, height, crop) => { setImages((current) => current.map((item) => item.id === image.id ? { ...item, source, width, height, crop } : item)); setCropImage(null) }} />}
                           </div>)}
                         </div>
                         <div className="element-section"><div className="field-section-title">Textrutor</div><p className="field-help">Dra texten för att flytta den eller dubbelklicka för att skriva direkt i figuren.</p><button className="button button-outline button-small" onClick={() => { const id = String(nextElementId.current++); setTextBoxes((current) => [...current, { id, text: 'Skriv din text här', color: '#354940', x: 25, y: 80, size: 16 }]) }}><Plus size={14} /> Lägg till textruta</button>
                           {textBoxes.map((box, index) => <div className="element-item" key={box.id}>
-                            <div className="element-item-heading"><strong>Textruta {index + 1}</strong><div className="title-popover-actions">{centerTextButtons(`box:${box.id}`, `textruta ${index + 1}`)}<button className="icon-button" aria-label={`Ta bort textruta ${index + 1}`} onClick={() => removeTextBox(box.id)}><X size={15} /></button></div></div>
+                            <div className="element-item-heading"><strong>Textruta {index + 1}</strong><button className="icon-button" aria-label={`Ta bort textruta ${index + 1}`} onClick={() => removeTextBox(box.id)}><X size={15} /></button></div>
                             <label className="field-label">Text för textruta {index + 1}<input value={box.text} onChange={(event) => { const text = event.target.value; setTextBoxes((current) => current.map((item) => item.id === box.id ? { ...item, text } : item)) }} /></label>
                             <ColorField label={`Textfärg för textruta ${index + 1}`} hexLabel={`HEX-kod för textruta ${index + 1}`} value={box.color} onChange={(color) => setTextBoxes((current) => current.map((item) => item.id === box.id ? { ...item, color } : item))} />
-                            <PositionControls label={`Textruta ${index + 1}`} x={box.x} y={box.y} size={box.size} minSize={8} maxSize={48} onChange={(update) => updateTextBoxPosition(box, update)} />
+                            <label className="field-label">Storlek: {box.size}<input aria-label={`Textruta ${index + 1}, storlek`} type="range" min="8" max="48" step="0.1" value={box.size} onChange={(event) => { const size = Number(event.target.value); setTextBoxes((current) => current.map((item) => item.id === box.id ? { ...item, size } : item)) }} /></label>
                           </div>)}
                         </div>
                       </div>}

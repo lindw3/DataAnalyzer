@@ -320,10 +320,31 @@
   padding: 21px 26px 15px;
 }
 
+.preview-heading {
+  align-items: flex-start;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+.preview-logo {
+  cursor: default;
+  flex: 0 0 auto;
+  font-size: 11px;
+  gap: 5px;
+  letter-spacing: -0.5px;
+}
+
+.preview-logo .brand-mark {
+  border-radius: 6px;
+  height: 24px;
+  width: 24px;
+}
+
 .preview-title {
-  color: #344840;
-  font-size: 15px;
-  font-weight: 650;
+  color: #285d52;
+  font-size: 16px;
+  font-weight: 750;
   letter-spacing: -0.3px;
 }
 
@@ -334,12 +355,13 @@
 }
 
 .preview-subtitle {
-  color: #9aa49f;
+  color: #827659;
   font-size: 10px;
+  font-style: italic;
   margin-top: 4px;
 }
 
-.preview-chart svg {
+.preview-chart > svg {
   display: block;
   margin: 9px 0 -3px;
   overflow: visible;
@@ -376,7 +398,21 @@
 
 .chart-line-b {
   stroke: #d3a56e;
+  stroke-dasharray: 7 5;
   stroke-width: 2.5;
+}
+
+.preview-chart svg .preview-labels text {
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.preview-chart svg .preview-labels-a text {
+  fill: #426f66;
+}
+
+.preview-chart svg .preview-labels-b text {
+  fill: #a47846;
 }
 
 .chart-points-a circle {
@@ -472,7 +508,7 @@
 }
 
 .floating-file {
-  bottom: 50px;
+  bottom: -20px;
   padding: 9px 11px;
   right: -21px;
 }
@@ -2358,7 +2394,7 @@
   }
 
   .floating-file {
-    bottom: 15px;
+    bottom: -20px;
     right: -2px;
   }
 
@@ -2848,6 +2884,19 @@
 
 .chart-card {
   position: relative;
+}
+
+.chart-toolbar {
+  display: flex;
+  justify-content: flex-start;
+  margin-bottom: 6px;
+}
+
+.layout-selection-outline {
+  border: 1px dashed #176b68;
+  pointer-events: none;
+  position: absolute;
+  z-index: 4;
 }
 
 .chart-card .gtitle,
