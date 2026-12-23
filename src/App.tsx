@@ -1866,7 +1866,7 @@ function App() {
                   <div className="panel-section">
                     <div className="field-section-title"><span>1. Granska data</span></div>
                     <p className="field-help">Förhandsgranska tabellen och ändra en kolumntyp direkt i dess rubrik.</p>
-                    <button className="button button-outline full-width" onClick={() => fileInput.current?.click()}><FileUp size={16} /> Byt dataset</button>
+                    <button className="button button-quiet full-width change-dataset-button" onClick={() => fileInput.current?.click()}><FileUp size={16} /> Byt dataset</button>
                   </div>
                 ) : (
                   <>

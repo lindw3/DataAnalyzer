@@ -1553,6 +1553,10 @@
   width: 100%;
 }
 
+.change-dataset-button {
+  margin-top: 6px;
+}
+
 .results-panel {
   min-width: 0;
 }
