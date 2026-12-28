@@ -65,3 +65,35 @@ export const parseAxisLimits = (minimum: string, maximum: string):
   }
   return { limits: [min, max] }
 }
+
+export type AxisTicks = { values: number[]; labels: string[] | null }
+
+export type LineMarkerMode = 'automatic' | 'show' | 'hide'
+
+export const resolveLineMarkers = (mode: LineMarkerMode, seriesCount: number): boolean =>
+  mode === 'show' || (mode === 'automatic' && seriesCount <= 10)
+
+export const resolveSeriesColor = (seriesColor: string | undefined, sharedColor: string | null, paletteColor: string): string =>
+  seriesColor ?? sharedColor ?? paletteColor
+
+export const parseAxisTicks = (values: string, labels: string):
+  | { ticks: AxisTicks | null }
+  | { error: string } => {
+  const parseList = (value: string) => value.trim() === '' ? [] : value.split(/[;\n]/).map((part) => part.trim())
+  const valueParts = parseList(values)
+  const labelParts = parseList(labels)
+  if (!valueParts.length) {
+    return labelParts.length ? { error: 'Ange axelvärden innan du anger deras etiketter.' } : { ticks: null }
+  }
+  const numericValues = valueParts.map((part) => Number(part.replace(',', '.')))
+  if (numericValues.some((value, index) => !valueParts[index] || !Number.isFinite(value))) {
+    return { error: 'Ange giltiga tal för axelvärdena.' }
+  }
+  if (numericValues.some((value, index) => index > 0 && value <= numericValues[index - 1])) {
+    return { error: 'Axelvärdena måste anges i stigande ordning utan dubbletter.' }
+  }
+  if (labelParts.length && (labelParts.length !== valueParts.length || labelParts.some((label) => !label))) {
+    return { error: 'Ange en etikett för varje axelvärde, separerade med semikolon.' }
+  }
+  return { ticks: { values: numericValues, labels: labelParts.length ? labelParts : null } }
+}

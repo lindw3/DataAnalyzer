@@ -63,6 +63,11 @@ export const parseExcelFile = async (file: File): Promise<Dataset> => {
   return rowsFromMatrix(firstSheet?.data ?? [])
 }
 
+export const isYearColumn = (column: string, values: CellValue[]): boolean =>
+  /(?:^|[^a-zåäö0-9])(?:år|årtal|year|years)(?:$|[^a-zåäö0-9])/i.test(column)
+  && values.length > 0
+  && values.every((value) => /^(?:1[0-9]{3}|20[0-9]{2}|21[0-9]{2})$/.test(String(value).trim()))
+
 export const inferColumnTypes = (dataset: Dataset): Record<string, ColumnType> =>
   Object.fromEntries(
     dataset.columns.map((column) => {
@@ -70,7 +75,8 @@ export const inferColumnTypes = (dataset: Dataset): Record<string, ColumnType> =
       const allNumeric =
         values.length > 0 &&
         values.every((value) => typeof value === 'number' || isNumeric(String(value)))
-      return [column, allNumeric ? 'number' : 'text']
+      const isYear = isYearColumn(column, values)
+      return [column, allNumeric && !isYear ? 'number' : 'text']
     }),
   )
 

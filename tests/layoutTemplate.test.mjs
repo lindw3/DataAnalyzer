@@ -8,7 +8,9 @@ const layout = () => ({
   subtitleColor: '#445566', subtitleSize: 12, subtitleBold: false, subtitleItalic: true, subtitlePosition: null, subtitleCentered: false,
   valueLabelColor: '#778899', axisTitleColor: '#123456', axisTickColor: '#654321',
   labelOptions: { showLabels: true, labelFormat: 'percent', decimals: 2 },
-  paletteName: 'ocean', fontFamily: 'Arial', lineDash: 'dash', lineWidth: 2.5, barThickness: 7,
+  paletteName: 'ocean', uniformSeriesColor: '#176b68', showLegend: false,
+  exportFormat: 'custom', customExportWidth: 1600, customExportHeight: 900,
+  fontFamily: 'Arial', lineDash: 'dash', lineMarkerMode: 'automatic', showRegression: true, lineWidth: 2.5, barThickness: 7,
   backgroundColor: '#ffffff',
   images: [{ id: '1', name: 'logo.png', source: 'data:image/png;base64,YQ==', original: 'data:image/png;base64,YQ==', width: 10, height: 20, crop: { left: 0, right: 0, top: 0, bottom: 0 }, x: 20, y: 80, size: 15 }],
   textBoxes: [{ id: '2', text: 'Källa', color: '#123456', x: 30, y: 40, size: 16 }],
@@ -21,9 +23,23 @@ test('äldre mallar utan centreringsinställningar behåller sina positioner', (
   template.layout.titlePosition.x = 0.2
   delete template.layout.titleCentered
   delete template.layout.subtitleCentered
+  delete template.layout.uniformSeriesColor
+  delete template.layout.showLegend
+  delete template.layout.exportFormat
+  delete template.layout.customExportWidth
+  delete template.layout.customExportHeight
+  delete template.layout.lineMarkerMode
+  delete template.layout.showRegression
   const restored = parseLayoutTemplate(JSON.stringify(template))
   assert.equal(restored.titleCentered, false)
   assert.equal(restored.subtitleCentered, false)
+  assert.equal(restored.uniformSeriesColor, null)
+  assert.equal(restored.showLegend, true)
+  assert.equal(restored.exportFormat, 'powerpoint')
+  assert.equal(restored.customExportWidth, 1600)
+  assert.equal(restored.customExportHeight, 900)
+  assert.equal(restored.lineMarkerMode, 'automatic')
+  assert.equal(restored.showRegression, false)
   assert.equal(restored.titlePosition.x, 0.2)
 })
 

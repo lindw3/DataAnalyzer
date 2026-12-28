@@ -1,4 +1,4 @@
-import type { ChartPoint, LabelOptions } from './chartFormatting'
+import type { ChartPoint, LabelOptions, LineMarkerMode } from './chartFormatting'
 import type { Crop } from './ImageCrop'
 
 export type ChartImage = { id: string; name: string; source: string; original: string; width: number; height: number; crop: Crop; x: number; y: number; size: number }
@@ -23,8 +23,15 @@ export type LayoutSettings = {
   axisTickColor: string
   labelOptions: LabelOptions
   paletteName: string
+  uniformSeriesColor: string | null
+  showLegend: boolean
+  exportFormat: 'powerpoint' | 'a4' | 'a5' | 'custom'
+  customExportWidth: number
+  customExportHeight: number
   fontFamily: string
   lineDash: 'solid' | 'dash' | 'dot'
+  lineMarkerMode: LineMarkerMode
+  showRegression: boolean
   lineWidth: number
   barThickness: number
   backgroundColor: string
@@ -34,7 +41,7 @@ export type LayoutSettings = {
   snapEnabled: boolean
 }
 
-type StoredLayoutSettings = Omit<LayoutSettings, 'titleCentered' | 'subtitleCentered'> & {
+type StoredLayoutSettings = Omit<LayoutSettings, 'titleCentered' | 'subtitleCentered' | 'uniformSeriesColor' | 'showLegend' | 'exportFormat' | 'customExportWidth' | 'customExportHeight' | 'lineMarkerMode' | 'showRegression'> & Partial<Pick<LayoutSettings, 'titleCentered' | 'subtitleCentered' | 'uniformSeriesColor' | 'showLegend' | 'exportFormat' | 'customExportWidth' | 'customExportHeight' | 'lineMarkerMode' | 'showRegression'>> & {
   titleCentered?: boolean
   subtitleCentered?: boolean
 }
@@ -61,8 +68,15 @@ export const createLayoutTemplate = (layout: LayoutSettings) => ({
     axisTickColor: layout.axisTickColor,
     labelOptions: { showLabels: layout.labelOptions.showLabels, labelFormat: layout.labelOptions.labelFormat, decimals: layout.labelOptions.decimals },
     paletteName: layout.paletteName,
+    uniformSeriesColor: layout.uniformSeriesColor,
+    showLegend: layout.showLegend,
+    exportFormat: layout.exportFormat,
+    customExportWidth: layout.customExportWidth,
+    customExportHeight: layout.customExportHeight,
     fontFamily: layout.fontFamily,
     lineDash: layout.lineDash,
+    lineMarkerMode: layout.lineMarkerMode,
+    showRegression: layout.showRegression,
     lineWidth: layout.lineWidth,
     barThickness: layout.barThickness,
     backgroundColor: layout.backgroundColor,
@@ -115,6 +129,11 @@ const isLayoutSettings = (value: unknown): value is StoredLayoutSettings => {
     || !isPoint(value.titlePosition) || !isPoint(value.subtitlePosition)
     || (value.titleCentered !== undefined && typeof value.titleCentered !== 'boolean')
     || (value.subtitleCentered !== undefined && typeof value.subtitleCentered !== 'boolean')
+    || (value.uniformSeriesColor !== undefined && value.uniformSeriesColor !== null && !isColor(value.uniformSeriesColor))
+    || (value.showLegend !== undefined && typeof value.showLegend !== 'boolean')
+    || (value.exportFormat !== undefined && (typeof value.exportFormat !== 'string' || !['powerpoint', 'a4', 'a5', 'custom'].includes(value.exportFormat)))
+    || (value.customExportWidth !== undefined && (!isNumber(value.customExportWidth) || !Number.isInteger(value.customExportWidth) || value.customExportWidth < 300 || value.customExportWidth > 5000))
+    || (value.customExportHeight !== undefined && (!isNumber(value.customExportHeight) || !Number.isInteger(value.customExportHeight) || value.customExportHeight < 300 || value.customExportHeight > 5000))
     || (value.titleCentered === true && (!value.titlePosition || value.titlePosition.x !== 0.5))
     || (value.subtitleCentered === true && (!value.subtitlePosition || value.subtitlePosition.x !== 0.5))
     || typeof labels.showLabels !== 'boolean'
@@ -123,6 +142,8 @@ const isLayoutSettings = (value: unknown): value is StoredLayoutSettings => {
     || typeof value.paletteName !== 'string' || !['ocean', 'blue', 'warm', 'mono', 'forest', 'berry', 'pastel', 'vivid'].includes(value.paletteName)
     || typeof value.fontFamily !== 'string' || !['Arial', 'Georgia', 'Verdana', 'Courier New'].includes(value.fontFamily)
     || typeof value.lineDash !== 'string' || !['solid', 'dash', 'dot'].includes(value.lineDash)
+    || (value.lineMarkerMode !== undefined && (typeof value.lineMarkerMode !== 'string' || !['automatic', 'show', 'hide'].includes(value.lineMarkerMode)))
+    || (value.showRegression !== undefined && typeof value.showRegression !== 'boolean')
     || !isNumber(value.lineWidth) || value.lineWidth < 1 || value.lineWidth > 10
     || !isNumber(value.barThickness) || value.barThickness < 1 || value.barThickness > 10
     || typeof value.snapEnabled !== 'boolean'
@@ -154,5 +175,12 @@ export const parseLayoutTemplate = (text: string): LayoutSettings => {
     ...value.layout,
     titleCentered: value.layout.titleCentered ?? false,
     subtitleCentered: value.layout.subtitleCentered ?? false,
+    uniformSeriesColor: value.layout.uniformSeriesColor ?? null,
+    showLegend: value.layout.showLegend ?? true,
+    exportFormat: value.layout.exportFormat ?? 'powerpoint',
+    customExportWidth: value.layout.customExportWidth ?? 1600,
+    customExportHeight: value.layout.customExportHeight ?? 900,
+    lineMarkerMode: value.layout.lineMarkerMode ?? 'automatic',
+    showRegression: value.layout.showRegression ?? false,
   }
 }

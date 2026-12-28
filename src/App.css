@@ -1036,6 +1036,21 @@
   margin: 5px 0;
 }
 
+.quality-info {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: #73877b;
+  cursor: help;
+  display: inline-flex;
+  padding: 0 2px;
+  vertical-align: -2px;
+}
+
+.quality-info:hover {
+  color: #315b45;
+}
+
 .quality-column {
   background: #fbf8ef;
   border: 1px solid #ede4ca;
@@ -2619,10 +2634,6 @@
     padding: 4px 2px 0;
   }
 
-  .chart-card > .js-plotly-plot {
-    height: 335px !important;
-  }
-
   .chart-empty {
     height: 330px;
   }
@@ -2685,6 +2696,20 @@
     min-width: 0;
   }
 
+  .chart-preview-toolbar {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 8px;
+  }
+
+  .sidebar-restore {
+    background: #fff;
+    border: 1px solid #e7ece8;
+    border-radius: 6px;
+    height: 38px;
+    width: 38px;
+  }
+
   .appearance-sidebar {
     align-self: start;
     max-height: calc(100vh - 24px);
@@ -2734,14 +2759,41 @@
     align-items: center;
     color: #638b7b;
     display: flex;
-    gap: 9px;
-    padding: 16px 15px 12px;
+    gap: 6px;
+    padding: 16px 10px 12px;
   }
 
   .appearance-heading h2 {
     color: #354940;
     font-size: 13px;
     margin: 0;
+  }
+
+  .settings-search-toggle {
+    margin-left: auto;
+  }
+
+  .settings-search {
+    border-top: 1px solid #edf0ed;
+    padding: 8px 15px 12px;
+  }
+
+  .settings-search-results {
+    display: grid;
+    gap: 4px;
+    margin-top: 8px;
+  }
+
+  .settings-search-results button {
+    background: #f5f8f5;
+    border: 0;
+    border-radius: 5px;
+    color: #354940;
+    cursor: pointer;
+    font: inherit;
+    font-size: 11px;
+    padding: 8px;
+    text-align: left;
   }
 
   .appearance-heading p {
@@ -2911,14 +2963,6 @@
       min-height: 270px;
     }
 
-    .chart-preview .chart-card > .js-plotly-plot {
-      height: 270px !important;
-    }
-
-    .chart-preview .chart-card.chart-card-large-title > .js-plotly-plot {
-      height: 410px !important;
-    }
-
     .chart-meta {
       padding-bottom: 8px;
     }
@@ -2930,6 +2974,18 @@
       position: static;
     }
   }
+
+@media (min-width: 851px) {
+  .workspace.analysis-collapsed {
+    grid-template-columns: 38px minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 681px) {
+  .chart-editor.appearance-collapsed {
+    grid-template-columns: minmax(0, 1fr) 38px;
+  }
+}
 
 .chart-card {
   position: relative;

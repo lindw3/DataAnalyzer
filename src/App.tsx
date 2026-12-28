@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import type { Data } from 'plotly.js'
 import {
   ArrowDownToLine,
   ArrowLeft,
@@ -7,6 +8,7 @@ import {
   AlignHorizontalJustifyCenter,
   AlignVerticalJustifyCenter,
   BarChart3,
+  AreaChart,
   Check,
   ChevronDown,
   Circle,
@@ -18,7 +20,12 @@ import {
   Layers3,
   LineChart,
   ListFilter,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
   Plus,
+  PieChart,
   RotateCcw,
   Search,
   Settings2,
@@ -33,6 +40,7 @@ import {
   filterRows,
   hasRepeatedBarPositions,
   inferColumnTypes,
+  isYearColumn,
   parseDelimitedText,
   parseExcelFile,
   type Aggregation,
@@ -43,9 +51,10 @@ import {
   valueFilterKey,
 } from './data'
 import { createXlsx } from './exportXlsx'
+import { categoryCounts, regressionLine, shouldShowAutomaticLabels, validateStack } from './chartAnalytics'
 import ManualGrid from './ManualGrid'
 import { demoDataset } from './demo'
-import { canvasToPaper, formatValueLabel, histogramLabelTemplate, moveTitlePosition, paperToCanvas, parseAxisLimits, resolveLabelOptions, type AxisLimits, type ChartBounds, type ChartPoint, type LabelFormat, type LabelOptions } from './chartFormatting'
+import { canvasToPaper, formatValueLabel, histogramLabelTemplate, moveTitlePosition, paperToCanvas, parseAxisLimits, parseAxisTicks, resolveLabelOptions, resolveLineMarkers, resolveSeriesColor, type AxisLimits, type ChartBounds, type ChartPoint, type LabelFormat, type LabelOptions, type LineMarkerMode } from './chartFormatting'
 import { measureChartLabels, type PlacedLabel } from './measureChartLabels'
 import ImageCrop from './ImageCrop'
 import { expandTextSelection, groupTexts, snapMovement, ungroupTexts, unionRects, type LayoutGuide, type LayoutRect } from './layoutHelpers'
@@ -61,10 +70,25 @@ const Plot = lazy(async () => {
 })
 
 type Screen = 'home' | 'studio'
-type ChartType = 'bar' | 'line' | 'scatter' | 'histogram' | 'box'
+type ChartType = 'bar' | 'line' | 'scatter' | 'histogram' | 'box' | 'stack' | 'pie'
 type LineDash = 'solid' | 'dash' | 'dot'
-type SeriesStyle = { color?: string; dash?: LineDash; showLabels?: boolean; labelFormat?: LabelFormat; decimals?: number }
+type ExportFormat = 'powerpoint' | 'a4' | 'a5' | 'custom'
+type SeriesStyle = { color?: string; dash?: LineDash; width?: number; showLabels?: boolean; labelFormat?: LabelFormat; decimals?: number }
 type AppearanceTab = 'overview' | 'groups' | 'elements'
+const settingSearchEntries: { label: string; keywords: string; tab: AppearanceTab; section: string; charts?: ChartType[] }[] = [
+  { label: 'Rubrik och underrubrik', keywords: 'titel text storlek färg rubrikfärg centrering fet kursiv', tab: 'overview', section: 'titles' },
+  { label: 'Axeletiketter och färger', keywords: 'x y axel axelrubrik text färg värdeetikett', tab: 'overview', section: 'axis-labels' },
+  { label: 'Axelgränser och axelvärden', keywords: 'skala min max brytpunkter etiketter gränser', tab: 'overview', section: 'axis-range' },
+  { label: 'Färgtema och teckenförklaring', keywords: 'legend färg bakgrund tema typsnitt export png format bredd höjd', tab: 'overview', section: 'appearance' },
+  { label: 'Vald grupp', keywords: 'färg linjetyp linjetjocklek etiketter grupp decimal procent', tab: 'groups', section: 'group-style' },
+  { label: 'Värdeetiketter för alla grupper', keywords: 'tal procent decimaler', tab: 'groups', section: 'group-labels' },
+  { label: 'Linjer och punkter för alla grupper', keywords: 'markörer linjetyp linjetjocklek', tab: 'groups', section: 'line-style', charts: ['line'] },
+  { label: 'Regressionslinje', keywords: 'trendlinje samband regression', tab: 'groups', section: 'regression', charts: ['scatter'] },
+  { label: 'Bilder, textrutor och bakgrund', keywords: 'logotyp bild text färg beskär storlek', tab: 'elements', section: 'elements' },
+]
+const matchesSettingSearch = (entry: typeof settingSearchEntries[number], query: string, chartType: ChartType) =>
+  (!entry.charts || entry.charts.includes(chartType)) && (chartType !== 'pie' || entry.tab !== 'groups')
+  && query.trim().toLocaleLowerCase('sv-SE').split(/\s+/).every((word) => `${entry.label} ${entry.keywords}`.toLocaleLowerCase('sv-SE').includes(word))
 type SeriesPopup = { name: string; x: number; y: number }
 type TitleKind = 'title' | 'subtitle'
 type TitlePopup = { kind: TitleKind; x: number; edge: 'top' | 'bottom'; offset: number; maxHeight: number }
@@ -108,9 +132,20 @@ interface ChartConfiguration {
   yMinimum: string
   yMaximum: string
   yLimits: AxisLimits
+  yTickValuesInput: string
+  yTickLabelsInput: string
+  yTickValues: number[] | null
+  yTickLabels: string[] | null
   paletteName: string
+  uniformSeriesColor: string | null
+  showLegend: boolean
+  exportFormat: ExportFormat
+  customExportWidth: number
+  customExportHeight: number
   fontFamily: string
   lineDash: LineDash
+  lineMarkerMode: LineMarkerMode
+  showRegression: boolean
   lineWidth: number
   barThickness: number
   seriesStyles: Record<string, SeriesStyle>
@@ -126,7 +161,20 @@ type ChartTab = { id: string; name: string; config: ChartConfiguration }
 
 const EMPTY_ROWS: DataRow[] = []
 const PLOT_CONFIG = { responsive: true, displayModeBar: false, displaylogo: false, scrollZoom: false, doubleClick: false as const, toImageButtonOptions: { format: 'png' as const, filename: 'dataanalyzer-diagram', width: 1400, height: 900, scale: 2 } }
-const PLOT_STYLE = { width: '100%', height: '410px' }
+const EXPORT_FORMAT_SIZES: Record<Exclude<ExportFormat, 'custom'>, { width: number; height: number }> = {
+  powerpoint: { width: 1920, height: 1080 },
+  a4: { width: 3508, height: 2480 },
+  a5: { width: 2480, height: 1748 },
+}
+
+const resolveExportSize = (format: ExportFormat, customWidth: number, customHeight: number) => {
+  if (format !== 'custom') return { ...EXPORT_FORMAT_SIZES[format], valid: true }
+  const valid = Number.isInteger(customWidth) && customWidth >= 300 && customWidth <= 5000
+    && Number.isInteger(customHeight) && customHeight >= 300 && customHeight <= 5000
+  return valid
+    ? { width: customWidth, height: customHeight, valid }
+    : { width: 1600, height: 900, valid }
+}
 
 const palettes: Record<string, string[]> = {
   ocean: ['#176b68', '#8b9b68', '#d2a15d', '#a8c6bd', '#546c83'],
@@ -158,12 +206,15 @@ const aggregationHelp: Record<Aggregation, string> = {
 const chartOptions: { value: ChartType; label: string; icon: typeof BarChart3 }[] = [
   { value: 'bar', label: 'Staplar', icon: BarChart3 },
   { value: 'line', label: 'Linje', icon: LineChart },
+  { value: 'stack', label: 'Staplad yta', icon: AreaChart },
   { value: 'scatter', label: 'Punkter', icon: Circle },
   { value: 'histogram', label: 'Histogram', icon: BarChart3 },
   { value: 'box', label: 'Boxplot', icon: Layers3 },
+  { value: 'pie', label: 'Cirkel', icon: PieChart },
 ]
 
 const suggestChartTitle = (chartType: ChartType, valueColumn: string, xColumn: string): string => {
+  if (chartType === 'pie') return `Fördelning av ${xColumn}`
   if (chartType === 'histogram' || chartType === 'box') return `Fördelning av ${valueColumn}`
   if (chartType === 'scatter') return `${valueColumn} jämfört med ${xColumn}`
   if (chartType === 'line' && /år|year|datum|date/i.test(xColumn)) return `${valueColumn} över tid`
@@ -218,9 +269,20 @@ const createInitialChartConfiguration = (): ChartConfiguration => ({
   yMinimum: '',
   yMaximum: '',
   yLimits: [null, null],
+  yTickValuesInput: '',
+  yTickLabelsInput: '',
+  yTickValues: null,
+  yTickLabels: null,
   paletteName: 'ocean',
+  uniformSeriesColor: null,
+  showLegend: true,
+  exportFormat: 'powerpoint',
+  customExportWidth: 1600,
+  customExportHeight: 900,
   fontFamily: 'Arial',
   lineDash: 'solid',
+  lineMarkerMode: 'automatic',
+  showRegression: false,
   lineWidth: 2.5,
   barThickness: 7,
   seriesStyles: {},
@@ -238,6 +300,8 @@ const cloneChartConfiguration = (config: ChartConfiguration): ChartConfiguration
   titlePosition: config.titlePosition ? { ...config.titlePosition } : null,
   subtitlePosition: config.subtitlePosition ? { ...config.subtitlePosition } : null,
   yLimits: [...config.yLimits],
+  yTickValues: config.yTickValues ? [...config.yTickValues] : null,
+  yTickLabels: config.yTickLabels ? [...config.yTickLabels] : null,
   sharedLabelOptions: { ...config.sharedLabelOptions },
   seriesStyles: Object.fromEntries(Object.entries(config.seriesStyles).map(([name, style]) => [name, { ...style }])),
   images: config.images.map((image) => ({ ...image, crop: { ...image.crop } })),
@@ -405,6 +469,7 @@ interface SeriesControlsProps {
   color: string
   style: SeriesStyle | undefined
   defaultDash: LineDash
+  defaultWidth: number
   defaultShowLabels: boolean
   compact?: boolean
   applyToAll: boolean
@@ -412,12 +477,13 @@ interface SeriesControlsProps {
   onChange: (style: SeriesStyle) => void
 }
 
-function SeriesControls({ name, chartType, color, style, defaultDash, defaultShowLabels, compact, applyToAll, onApplyToAllChange, onChange }: SeriesControlsProps) {
+function SeriesControls({ name, chartType, color, style, defaultDash, defaultWidth, defaultShowLabels, compact, applyToAll, onApplyToAllChange, onChange }: SeriesControlsProps) {
   const hasLabels = chartType !== 'box'
   return (
     <>
       <ColorField label={`Färg för ${name}`} hexLabel={`HEX-kod för ${name}`} value={color} onChange={(value) => onChange({ color: value })} />
       {chartType === 'line' && <label className="field-label">Linjetyp för {name}<select value={style?.dash ?? defaultDash} onChange={(event) => onChange({ dash: event.target.value as LineDash })}><option value="solid">Heldragen</option><option value="dash">Streckad</option><option value="dot">Prickad</option></select></label>}
+      {chartType === 'line' && <label className="field-label">Linjetjocklek för {name}: {style?.width ?? defaultWidth}<input type="range" min="1" max="10" step="0.5" value={style?.width ?? defaultWidth} onChange={(event) => onChange({ width: Number(event.target.value) })} /></label>}
       {hasLabels && <label className="check-label"><input type="checkbox" checked={style?.showLabels ?? defaultShowLabels} onChange={(event) => onChange({ showLabels: event.target.checked })} /><span>Visa värdeetiketter för {name}</span></label>}
       {!compact && hasLabels && (
         <>
@@ -508,15 +574,31 @@ function App() {
   const [yMinimum, setYMinimum] = useState('')
   const [yMaximum, setYMaximum] = useState('')
   const [yLimits, setYLimits] = useState<AxisLimits>([null, null])
+  const [yTickValuesInput, setYTickValuesInput] = useState('')
+  const [yTickLabelsInput, setYTickLabelsInput] = useState('')
+  const [yTickValues, setYTickValues] = useState<number[] | null>(null)
+  const [yTickLabels, setYTickLabels] = useState<string[] | null>(null)
   const [axisError, setAxisError] = useState('')
   const [paletteName, setPaletteName] = useState('ocean')
+  const [uniformSeriesColor, setUniformSeriesColor] = useState<string | null>(null)
+  const [showLegend, setShowLegend] = useState(true)
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('powerpoint')
+  const [customExportWidth, setCustomExportWidth] = useState(1600)
+  const [customExportHeight, setCustomExportHeight] = useState(900)
   const [fontFamily, setFontFamily] = useState('Arial')
   const [lineDash, setLineDash] = useState<LineDash>('solid')
+  const [lineMarkerMode, setLineMarkerMode] = useState<LineMarkerMode>('automatic')
+  const [showRegression, setShowRegression] = useState(false)
   const [lineWidth, setLineWidth] = useState(2.5)
   const [barThickness, setBarThickness] = useState(7)
   const [seriesStyles, setSeriesStyles] = useState<Record<string, SeriesStyle>>({})
   const [selectedSeries, setSelectedSeries] = useState('')
   const [appearanceTab, setAppearanceTab] = useState<AppearanceTab>('overview')
+  const [analysisSidebarCollapsed, setAnalysisSidebarCollapsed] = useState(false)
+  const [appearanceSidebarCollapsed, setAppearanceSidebarCollapsed] = useState(false)
+  const [settingsSearchOpen, setSettingsSearchOpen] = useState(false)
+  const [settingsQuery, setSettingsQuery] = useState('')
+  const [settingsSearchTarget, setSettingsSearchTarget] = useState<string | null>(null)
   const [overviewFieldToFocus, setOverviewFieldToFocus] = useState<string | null>(null)
   const [seriesPopup, setSeriesPopup] = useState<SeriesPopup | null>(null)
   const [titlePopup, setTitlePopup] = useState<TitlePopup | null>(null)
@@ -597,9 +679,20 @@ function App() {
     yMinimum,
     yMaximum,
     yLimits,
+    yTickValuesInput,
+    yTickLabelsInput,
+    yTickValues,
+    yTickLabels,
     paletteName,
+    uniformSeriesColor,
+    showLegend,
+    exportFormat,
+    customExportWidth,
+    customExportHeight,
     fontFamily,
     lineDash,
+    lineMarkerMode,
+    showRegression,
     lineWidth,
     barThickness,
     seriesStyles,
@@ -653,9 +746,20 @@ function App() {
     setYMinimum(config.yMinimum)
     setYMaximum(config.yMaximum)
     setYLimits(config.yLimits)
+    setYTickValuesInput(config.yTickValuesInput)
+    setYTickLabelsInput(config.yTickLabelsInput)
+    setYTickValues(config.yTickValues)
+    setYTickLabels(config.yTickLabels)
     setPaletteName(config.paletteName)
+    setUniformSeriesColor(config.uniformSeriesColor)
+    setShowLegend(config.showLegend)
+    setExportFormat(config.exportFormat)
+    setCustomExportWidth(config.customExportWidth)
+    setCustomExportHeight(config.customExportHeight)
     setFontFamily(config.fontFamily)
     setLineDash(config.lineDash)
+    setLineMarkerMode(config.lineMarkerMode)
+    setShowRegression(config.showRegression)
     setLineWidth(config.lineWidth)
     setBarThickness(config.barThickness)
     setSeriesStyles(config.seriesStyles)
@@ -750,7 +854,7 @@ function App() {
         decimals: decimals ?? current.decimals,
       }))
     }
-    if (groupStyle.color !== undefined || groupStyle.dash !== undefined) {
+    if (groupStyle.color !== undefined || groupStyle.dash !== undefined || groupStyle.width !== undefined) {
       setSeriesStyles((current) => ({ ...current, [name]: { ...current[name], ...groupStyle } }))
     }
   }
@@ -765,7 +869,19 @@ function App() {
     setAxisError('')
   }
 
+  const applyAxisTicks = () => {
+    const result = parseAxisTicks(yTickValuesInput, yTickLabelsInput)
+    if ('error' in result) {
+      setAxisError(result.error)
+      return
+    }
+    setYTickValues(result.ticks?.values ?? null)
+    setYTickLabels(result.ticks?.labels ?? null)
+    setAxisError('')
+  }
+
   const focusOverviewField = (id: string) => {
+    setAppearanceSidebarCollapsed(false)
     setAppearanceTab('overview')
     setOverviewFieldToFocus(id)
   }
@@ -781,6 +897,18 @@ function App() {
     })
     return () => cancelAnimationFrame(frame)
   }, [appearanceTab, overviewFieldToFocus])
+
+  useEffect(() => {
+    if (!settingsSearchTarget) return
+    const frame = requestAnimationFrame(() => {
+      const section = appearanceRef.current?.querySelector(`[data-search-section="${settingsSearchTarget}"]`)
+      if (section instanceof HTMLDetailsElement) section.open = true
+      section?.scrollIntoView({ block: 'nearest' })
+      if (section instanceof HTMLDetailsElement) section.querySelector('summary')?.focus()
+      setSettingsSearchTarget(null)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [appearanceTab, settingsSearchTarget])
 
   const openManualEntry = () => {
     setError('')
@@ -810,12 +938,18 @@ function App() {
   }
 
   const setNewDataset = (next: Dataset, name?: string) => {
-    setDataset(next)
-    const types = inferColumnTypes(next)
+    const normalized = next.columns.reduce((current, column) => {
+      const values = current.rows.map((row) => row[column]).filter((value) => value !== null)
+      return isYearColumn(column, values)
+        ? { ...current, rows: current.rows.map((row) => row[column] === null ? row : { ...row, [column]: String(row[column]).trim() }) }
+        : current
+    }, next)
+    setDataset(normalized)
+    const types = inferColumnTypes(normalized)
     setColumnTypes(types)
     setColumnFilters({})
     const id = createChartId()
-    const config = createDatasetChartConfiguration(next, name)
+    const config = createDatasetChartConfiguration(normalized, name)
     setChartTabs([{ id, name: 'Figur 1', config }])
     setActiveChartId(id)
     setRenamingChartId(null)
@@ -1047,6 +1181,7 @@ function App() {
     : numericColumns
   const distinctValueOptions = availableValueOptions.filter((column) => column !== xColumn)
   const valueOptions = distinctValueOptions.length ? distinctValueOptions : availableValueOptions
+  const xColumnType = columnTypes[xColumn]
   const continuousX = columnTypes[xColumn] === 'number' || columnTypes[xColumn] === 'date'
   const timeX = columnTypes[xColumn] === 'date' || /år|year|datum|date/i.test(xColumn)
   const repeatedBarPositions = useMemo(
@@ -1062,36 +1197,47 @@ function App() {
     recommendedCharts.add('box')
   }
   const chartCategories: { label: string; types: ChartType[] }[] = [
-    { label: 'Jämföra kategorier och utveckling', types: ['bar', 'line'] },
+    { label: 'Jämföra kategorier och utveckling', types: ['bar', 'line', 'stack'] },
     { label: 'Samband mellan variabler', types: ['scatter'] },
-    { label: 'Fördelningar', types: ['histogram', 'box'] },
+    { label: 'Fördelningar', types: ['histogram', 'box', 'pie'] },
   ]
+  const stackError = useMemo(
+    () => validateStack(analyzedRows, xColumn, valueColumn, groupColumn),
+    [analyzedRows, xColumn, valueColumn, groupColumn],
+  )
   const chartUnavailableReason = (type: ChartType) => {
     if (type === 'bar' && repeatedBarPositions) return aggregation === 'none'
       ? 'Flera rader har samma axelvärde i en grupp. Välj en sammanfattning, till exempel medelvärde.'
       : 'Flera sammanfattningar hamnar på samma stapel. Kontrollera datatyperna för axel- och uppdelningsvariablerna.'
     if ((type === 'histogram' || type === 'box') && aggregation !== 'none') return 'Välj Visa alla värden för att använda den här diagramtypen.'
     if ((type === 'histogram' || type === 'box') && !numericColumns.includes(valueColumn)) return 'Välj en numerisk variabel för att visa en fördelning.'
+    if (type === 'stack') return stackError
     return ''
   }
-  const chartRows = chartType === 'histogram' || chartType === 'box'
+  const chartRows = chartType === 'histogram' || chartType === 'box' || chartType === 'pie'
     ? filteredRows
     : analyzedRows
 
   const plotData = useMemo(() => {
-    if (!chartRows.length || !dataset || !valueColumn || (chartType === 'bar' && repeatedBarPositions)) return []
+    if (!chartRows.length || !dataset || !valueColumn || (chartType === 'bar' && repeatedBarPositions) || (chartType === 'stack' && stackError)) return []
     const palette = palettes[paletteName] ?? palettes.ocean
+    if (chartType === 'pie') {
+      const { labels, values } = categoryCounts(chartRows, xColumn)
+      if (!values.length) return []
+      return [{ type: 'pie' as const, name: xColumn, uid: 'pie', labels, values, marker: { color: palette[0], colors: labels.map((_, index) => palette[index % palette.length]) }, textinfo: 'percent' as const, hoverinfo: 'none' as const, showlegend: showLegend, sort: false }]
+    }
     const groups = groupColumn
       ? [...new Set(chartRows.map((row) => labelOf(row[groupColumn])))]
       : ['']
+    const showLineMarkers = resolveLineMarkers(lineMarkerMode, groups.length)
 
     return groups.map((group, index) => {
       const rows = chartRows.filter((row) => !groupColumn || labelOf(row[groupColumn]) === group)
       const name = group || valueColumn
       const style = seriesStyles[name]
-      const color = style?.color ?? palette[index % palette.length]
+      const color = resolveSeriesColor(style?.color, uniformSeriesColor, palette[index % palette.length])
       const { showLabels: labels, labelFormat, decimals } = resolveLabelOptions(style, showValueLabels, applyAllLabels ? sharedLabelOptions : null)
-      const common = { name, uid: `series-${index}`, marker: { color }, showlegend: Boolean(groupColumn), hoverinfo: 'none' as const }
+      const common = { name, uid: `series-${index}`, marker: { color }, showlegend: Boolean(groupColumn) && showLegend, hoverinfo: 'none' as const }
 
       if (chartType === 'histogram') {
         const values = rows.map((row) => getNumeric(row[valueColumn])).filter((value): value is number => value !== null)
@@ -1119,9 +1265,13 @@ function App() {
       }
 
       const validRows = rows.filter((row) => row[xColumn] !== null && getNumeric(row[valueColumn]) !== null)
+      const yearValues = validRows.map((row) => row[xColumn]).filter((value) => value !== null)
+      const orderedRows = chartType === 'stack' || (chartType === 'line' && isYearColumn(xColumn, yearValues))
+        ? [...validRows].sort((a, b) => String(a[xColumn]).localeCompare(String(b[xColumn]), 'sv', { numeric: true }))
+        : validRows
       if (chartType === 'bar') {
-        const values = validRows.map((row) => getNumeric(row[valueColumn]) as number)
-        const categories = validRows.map((row) => row[xColumn] as string | number)
+        const values = orderedRows.map((row) => getNumeric(row[valueColumn]) as number)
+        const categories = orderedRows.map((row) => xColumnType === 'text' ? String(row[xColumn]) : xColumnType === 'number' ? getNumeric(row[xColumn]) as number : row[xColumn] as string)
         return {
           ...common,
           type: 'bar' as const,
@@ -1134,24 +1284,25 @@ function App() {
           cliponaxis: false,
         }
       }
-      const values = validRows.map((row) => getNumeric(row[valueColumn]) as number)
-      const categories = validRows.map((row) => row[xColumn] as string | number)
+      const values = orderedRows.map((row) => getNumeric(row[valueColumn]) as number)
+      const categories = orderedRows.map((row) => xColumnType === 'text' ? String(row[xColumn]) : xColumnType === 'number' ? getNumeric(row[xColumn]) as number : row[xColumn] as string)
       return {
         ...common,
         type: 'scatter' as const,
-        mode: chartType === 'line'
-          ? (labels ? 'lines+markers+text' : 'lines+markers')
+        mode: chartType === 'line' || chartType === 'stack'
+          ? (labels ? (showLineMarkers ? 'lines+markers+text' : 'lines+text') : (showLineMarkers ? 'lines+markers' : 'lines'))
           : (labels ? 'markers+text' : 'markers'),
+        ...(chartType === 'stack' ? { stackgroup: 'total', orientation: swapAxes ? 'h' as const : 'v' as const } : {}),
         x: swapAxes ? values : categories,
         y: swapAxes ? categories : values,
         textfont: { color: 'rgba(0,0,0,0)' },
         text: labels ? values.map((value) => formatValueLabel(value, labelFormat, decimals)) : undefined,
         textposition: labels ? ('top center' as const) : undefined,
-        line: { color, width: lineWidth, dash: style?.dash ?? lineDash },
-        marker: { color, size: 8, line: { color: '#ffffff', width: 1.5 } },
+        line: { color, width: style?.width ?? lineWidth, dash: style?.dash ?? lineDash },
+        marker: { color, size: chartType === 'line' && !showLineMarkers ? 0 : 8, line: { color: '#ffffff', width: 1.5 } },
       }
     })
-  }, [chartRows, dataset, valueColumn, paletteName, groupColumn, chartType, xColumn, lineDash, lineWidth, showValueLabels, seriesStyles, applyAllLabels, sharedLabelOptions, swapAxes, repeatedBarPositions])
+  }, [chartRows, dataset, valueColumn, paletteName, uniformSeriesColor, showLegend, groupColumn, chartType, xColumn, xColumnType, lineDash, lineMarkerMode, lineWidth, showValueLabels, seriesStyles, applyAllLabels, sharedLabelOptions, swapAxes, repeatedBarPositions, stackError])
 
   const originalXLabel = chartType === 'histogram'
     ? histogramXLabel ?? valueColumn
@@ -1171,7 +1322,9 @@ function App() {
     else setYLabel(value)
   }
   const titleMargin = Math.max(66, Math.ceil(titleSize * 1.35 + (subtitle ? subtitleSize * 1.35 : 0) + 22))
-  const chartHeight = mobile && titleMargin <= 84 ? 270 : 410
+  const exportSize = resolveExportSize(exportFormat, customExportWidth, customExportHeight)
+  const previewGraphWidth = plotSize.width > 1 ? plotSize.width + 86 : mobile ? 350 : 720
+  const chartHeight = Math.round(previewGraphWidth * exportSize.height / exportSize.width)
 
   const titleAnnotations = useCallback((bounds: ChartBounds) => {
     const position = (custom: ChartPoint | null, top: number) =>
@@ -1202,6 +1355,9 @@ function App() {
     const limits = min !== null || max !== null
       ? { range: [min, max] as AxisLimits, autorange: min === null ? 'min' as const : max === null ? 'max' as const : false as const }
       : { autorange: true as const }
+    const ticks = yTickValues
+      ? { tickmode: 'array' as const, tickvals: yTickValues, ...(yTickLabels ? { ticktext: yTickLabels } : {}) }
+      : {}
 
     return {
       autosize: true,
@@ -1225,6 +1381,8 @@ function App() {
       }))],
       dragmode: false as const,
       xaxis: {
+        visible: chartType !== 'pie',
+        ...(!swapAxes && chartType !== 'histogram' && chartType !== 'box' && columnTypes[xColumn] === 'text' ? { type: 'category' as const } : {}),
         fixedrange: true,
         title: {
           text: safeText(currentXLabel),
@@ -1235,9 +1393,12 @@ function App() {
         zeroline: false,
         linecolor: '#e7ebe8',
         tickfont: { color: axisTickColor },
+        ...(!swapAxes ? ticks : {}),
         ...(swapAxes ? limits : {}),
       },
       yaxis: {
+        visible: chartType !== 'pie',
+        ...(swapAxes && chartType !== 'histogram' && chartType !== 'box' && columnTypes[xColumn] === 'text' ? { type: 'category' as const } : {}),
         fixedrange: true,
         title: { text: safeText(currentYLabel), font: { color: axisTitleColor } },
         showgrid: !swapAxes,
@@ -1245,8 +1406,10 @@ function App() {
         zeroline: false,
         linecolor: '#e7ebe8',
         tickfont: { color: axisTickColor },
+        ...(swapAxes ? ticks : {}),
         ...(!swapAxes ? limits : {}),
       },
+      showlegend: showLegend,
       legend: { orientation: 'h' as const, y: -0.22, x: 0 },
       margin: { t: titleMargin, r: 28, b: 76, l: 58 },
       barmode: 'group' as const,
@@ -1267,17 +1430,30 @@ function App() {
           layer: 'above' as const,
         })),
     }
-  }, [fontFamily, textBoxes, titleAnnotations, chartBounds, labelPositions, valueLabelColor, axisTitleColor, axisTickColor, backgroundColor, currentXLabel, currentYLabel, yLimits, barThickness, images, plotSize, titleMargin, chartHeight, swapAxes])
+  }, [fontFamily, textBoxes, titleAnnotations, chartBounds, labelPositions, valueLabelColor, axisTitleColor, axisTickColor, backgroundColor, currentXLabel, currentYLabel, yLimits, yTickValues, yTickLabels, showLegend, barThickness, images, plotSize, titleMargin, chartHeight, swapAxes, chartType, columnTypes, xColumn])
 
   // Nya dataarrayer låter Plotly räkna om axlarna vid layoutändringar.
   const displayData = useMemo(() => {
     void layout
-    return plotData.map((trace) => ({
+    const data: Data[] = plotData.map((trace) => ({
       ...trace,
       ...('x' in trace ? { x: [...trace.x] } : {}),
       ...('y' in trace ? { y: [...trace.y] } : {}),
     }))
-  }, [plotData, layout])
+    if (chartType === 'pie' && data.length) {
+      data.push({ type: 'scatter', mode: 'markers', x: [], y: [], name: '', uid: 'geometry', marker: { color: 'rgba(0,0,0,0)', size: 0, line: { color: '#ffffff', width: 0 } }, showlegend: false, hoverinfo: 'none' })
+    }
+    if (chartType === 'scatter' && showRegression && columnTypes[xColumn] === 'number') {
+      const groups = groupColumn ? [...new Set(chartRows.map((row) => labelOf(row[groupColumn])))] : ['']
+      for (const [index, group] of groups.entries()) {
+        const fit = regressionLine(chartRows.filter((row) => !groupColumn || labelOf(row[groupColumn]) === group), xColumn, valueColumn)
+        if (!fit) continue
+        const color = plotData[index]?.marker.color ?? '#176b68'
+        data.push({ type: 'scatter', mode: 'lines', name: '', uid: `regression-${index}`, x: swapAxes ? fit.y : fit.x, y: swapAxes ? fit.x : fit.y, line: { color, width: 2, dash: 'dash' }, marker: { color, size: 0, line: { color: '#ffffff', width: 0 } }, showlegend: false, hoverinfo: 'none' })
+      }
+    }
+    return data
+  }, [plotData, layout, chartType, showRegression, columnTypes, xColumn, chartRows, groupColumn, valueColumn, swapAxes])
 
   useEffect(() => {
     if (!plotData.length) chartRef.current = null
@@ -1343,6 +1519,11 @@ function App() {
     window.addEventListener('resize', resize)
     return () => window.removeEventListener('resize', resize)
   }, [])
+  useEffect(() => {
+    if (activeTab !== 'chart' || !dataset) return
+    const frame = requestAnimationFrame(() => window.dispatchEvent(new Event('resize')))
+    return () => cancelAnimationFrame(frame)
+  }, [activeTab, dataset, analysisSidebarCollapsed, appearanceSidebarCollapsed])
   useEffect(() => {
     const update = (event: KeyboardEvent) => setMultiSelectModifier(event.ctrlKey || event.metaKey)
     const clear = () => setMultiSelectModifier(false)
@@ -1605,7 +1786,7 @@ function App() {
     const trace = plotData.find((item) => item.name === name)
     if (!trace) return null
     const style = applyAllLabels ? { ...seriesStyles[name], ...sharedLabelOptions } : seriesStyles[name]
-    return <SeriesControls name={name} chartType={chartType} color={trace.marker.color} style={style} defaultDash={lineDash} defaultShowLabels={showValueLabels} compact={compact} applyToAll={applyAllLabels} onApplyToAllChange={(enabled) => setLabelsForAll(enabled, name)} onChange={(update) => updateSeriesStyle(name, update)} />
+    return <SeriesControls name={name} chartType={chartType} color={trace.marker.color} style={style} defaultDash={lineDash} defaultWidth={lineWidth} defaultShowLabels={showValueLabels} compact={compact} applyToAll={applyAllLabels} onApplyToAllChange={(enabled) => setLabelsForAll(enabled, name)} onChange={(update) => updateSeriesStyle(name, update)} />
   }
 
   const renderTitleStyleControls = (kind: TitleKind) => kind === 'title'
@@ -1666,6 +1847,29 @@ function App() {
     : 0
   const rowsForPreview = filteredRows.slice(0, 7)
 
+  const applyAutomaticLayout = () => {
+    const count = chartType === 'histogram' ? filteredRows.length : chartRows.filter((row) => row[xColumn] !== null && getNumeric(row[valueColumn]) !== null).length
+    const labels = shouldShowAutomaticLabels(chartType, plotData.length, count)
+    setTitlePosition({ x: 0.5, y: 10 / chartBounds.height })
+    setTitleCentered(true)
+    setTitleSize(24)
+    setTitleBold(true)
+    setTitleItalic(false)
+    setSubtitlePosition({ x: 0.5, y: (10 + (title ? 24 * 1.35 : 0)) / chartBounds.height })
+    setSubtitleCentered(true)
+    setSubtitleSize(16)
+    setTitleColor('#18334d')
+    setSubtitleColor('#4c667d')
+    setBackgroundColor('#eaf2fa')
+    setPaletteName('blue')
+    setUniformSeriesColor(null)
+    setShowValueLabels(labels)
+    setApplyAllLabels(true)
+    setSharedLabelOptions({ showLabels: labels, labelFormat: 'number', decimals: 1 })
+    setSeriesStyles((current) => Object.fromEntries(Object.entries(current).map(([name, style]) => [name, { ...style, color: undefined, showLabels: undefined }])))
+    setLineMarkerMode('automatic')
+  }
+
   const exportChart = async () => {
     if (activeTab !== 'chart') {
       setError('Öppna fliken Diagram innan du exporterar en figur.')
@@ -1675,6 +1879,10 @@ function App() {
       setError(chartUnavailableReason('bar'))
       return
     }
+    if (!exportSize.valid) {
+      setError('Ange en bredd och höjd mellan 300 och 5 000 pixlar för eget format.')
+      return
+    }
     if (!chartRef.current) {
       setError('Diagrammet laddas fortfarande. Prova att exportera igen om en liten stund.')
       return
@@ -1682,11 +1890,15 @@ function App() {
     try {
       const { default: Plotly } = await import('plotly.js-dist-min')
       const previewRects = layoutRectangles()
+      const previewBounds = chartRef.current.getBoundingClientRect()
+      const viewportWidth = Math.round(previewBounds.width)
+      const viewportHeight = Math.round(previewBounds.height)
+      if (!viewportWidth || !viewportHeight) throw new Error('Diagrammets storlek kunde inte mätas.')
       const exportNode = document.createElement('div')
-      exportNode.style.cssText = 'position:fixed;left:-10000px;top:0;width:1400px;height:900px'
+      exportNode.style.cssText = `position:fixed;left:-10000px;top:0;width:${viewportWidth}px;height:${viewportHeight}px`
       document.body.append(exportNode)
       try {
-        await Plotly.newPlot(exportNode, structuredClone(displayData), { ...layout, width: 1400, height: 900, autosize: false }, { displayModeBar: false })
+        await Plotly.newPlot(exportNode, structuredClone(displayData), { ...layout, width: viewportWidth, height: viewportHeight, autosize: false }, { displayModeBar: false })
         const plot = exportNode.querySelector('.nsewdrag')
         if (!plot) throw new Error('Diagrammets yta kunde inte mätas.')
         const graphRect = exportNode.getBoundingClientRect()
@@ -1736,9 +1948,9 @@ function App() {
         await Plotly.downloadImage(exportNode, {
           format: 'png',
           filename: chartFilename(activeChart?.name ?? 'Figur 1'),
-          width: 1400,
-          height: 900,
-          scale: 2,
+          width: viewportWidth,
+          height: viewportHeight,
+          scale: exportSize.width / viewportWidth,
         })
       } finally {
         Plotly.purge(exportNode)
@@ -1978,7 +2190,7 @@ function App() {
             <div className="workspace-title"><span className="workspace-status" /> NY ANALYS <ChevronDown size={14} /></div>
             <div className="topline-spacer" />
             <button className="button button-outline button-small" onClick={exportData} disabled={!dataset}><ArrowDownToLine size={15} /> Exportera data</button>
-            <button className="button button-dark button-small" onClick={() => void exportChart()} disabled={!dataset || activeTab !== 'chart' || (chartType === 'bar' && repeatedBarPositions)}><ArrowDownToLine size={15} /> Exportera figur</button>
+            <button className="button button-dark button-small" onClick={() => void exportChart()} disabled={!dataset || activeTab !== 'chart' || !plotData.length}><ArrowDownToLine size={15} /> Exportera figur</button>
           </div>
 
           {!dataset ? (
@@ -2002,10 +2214,12 @@ function App() {
               <p className="local-note"><CircleHelp size={15} /> Dina filer läses lokalt och skickas inte till någon server.</p>
             </section>
           ) : (
-            <div className="workspace">
+            <div className={`workspace${activeTab === 'chart' && analysisSidebarCollapsed ? ' analysis-collapsed' : ''}`}>
               <div className="workspace-sidebar">
+              {activeTab === 'chart' && analysisSidebarCollapsed && <button type="button" className="icon-button sidebar-restore" aria-label="Visa analysverktyg" title="Visa analysverktyg" aria-controls="analysis-panel-content" aria-expanded={false} onClick={() => setAnalysisSidebarCollapsed(false)}><PanelLeftOpen size={18} /></button>}
+              <div id="analysis-panel-content" hidden={activeTab === 'chart' && analysisSidebarCollapsed}>
               <aside className="control-panel">
-                <div className="panel-heading"><div><div className="eyebrow">ANALYSVERKTYG</div><h2>Analysera och visualisera</h2></div><button className="icon-button" onClick={() => setDataset(null)} aria-label="Stäng dataset"><X size={17} /></button></div>
+                <div className="panel-heading"><div><div className="eyebrow">ANALYSVERKTYG</div><h2>Analysera och visualisera</h2></div>{activeTab === 'chart' ? <button type="button" className="icon-button" aria-label="Minimera analysverktyg" title="Minimera analysverktyg" aria-controls="analysis-panel-content" aria-expanded onClick={() => setAnalysisSidebarCollapsed(true)}><PanelLeftClose size={17} /></button> : <button className="icon-button" onClick={() => setDataset(null)} aria-label="Stäng dataset"><X size={17} /></button>}</div>
                 <div className="dataset-chip"><span><Database size={16} /></span><div><b>{filteredRows.length === dataset.rows.length ? `${dataset.rows.length} rader` : `${filteredRows.length} av ${dataset.rows.length} rader`}</b><small>{dataset.columns.length} kolumner · {missingCellCount} saknade värden</small></div><Check size={15} className="chip-check" /></div>
                 <div className="step-tabs">
                   <button className={activeTab === 'data' ? 'step-tab active' : 'step-tab'} onClick={() => setActiveTab('data')}><span>1</span> Data</button>
@@ -2023,7 +2237,7 @@ function App() {
                     <div className="panel-section">
                       <div className="field-section-title"><span>1. Välj variabler och sammanfattning</span></div>
                       <p className="field-help">Diagrammet uppdateras direkt när du ändrar dina val.</p>
-                      <label className="field-label">Visa längs den {swapAxes ? 'lodräta' : 'vågräta'} axeln<select value={xColumn} onChange={(event) => {
+                      <label className="field-label">{chartType === 'pie' ? 'Kategori att räkna' : `Visa längs den ${swapAxes ? 'lodräta' : 'vågräta'} axeln`}<select value={xColumn} onChange={(event) => {
                         const nextX = event.target.value
                         setXColumn(nextX)
                         setXLabel(nextX)
@@ -2032,7 +2246,8 @@ function App() {
                           setGroupColumn('')
                         }
                         if (nextX === valueColumn && valueOptions.find((column) => column !== nextX)) setValueColumn(valueOptions.find((column) => column !== nextX) ?? valueColumn)
-                      }}>{dataset.columns.filter((column) => column !== valueColumn || dataset.columns.length === 1).map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
+                      }}>{dataset.columns.filter((column) => chartType === 'pie' || column !== valueColumn || dataset.columns.length === 1).map((column) => <option key={column} value={column}>{column}</option>)}</select></label>
+                      {chartType !== 'pie' && <>
                       <label className="field-label">Värde att mäta<select value={valueColumn} onChange={(event) => {
                         const nextValue = event.target.value
                         setValueColumn(nextValue)
@@ -2057,6 +2272,8 @@ function App() {
                           if (!titleCustomized) setTitle(suggestChartTitle('bar', valueColumn, xColumn))
                         }
                       }}>{aggregations.filter((item) => numericColumns.length || item.value === 'none' || item.value === 'count').map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select><small className="field-hint">{aggregationHelp[aggregation]}</small></label>
+                      </>}
+                      {chartType === 'pie' && <p className="field-help">Andelarna visar antalet rader per ifylld kategori efter filtrering.</p>}
                     </div>
                     <div className="panel-divider" />
                     <div className="panel-section chart-selection">
@@ -2098,6 +2315,8 @@ function App() {
                         {chartType === 'scatter' && 'Visar hur två numeriska variabler hänger ihop.'}
                         {chartType === 'histogram' && 'Visar hur ofta olika värden förekommer.'}
                         {chartType === 'box' && 'Visar spridningen och mittenvärdet i dina data.'}
+                        {chartType === 'stack' && 'Visar hur gruppernas värden tillsammans utvecklas över tid.'}
+                        {chartType === 'pie' && 'Visar hur raderna fördelar sig mellan kategorier.'}
                       </p>
                     </div>
                   </>
@@ -2114,7 +2333,7 @@ function App() {
                     )}
                     {outliers && (
                       <>
-                        <p><strong>Möjliga extremvärden:</strong> {outliers.count} av {outliers.totalCount} numeriska värden ({formatPercent(outliers.count, outliers.totalCount)} %), enligt 1,5 × IQR. Extremvärden är inte nödvändigtvis fel.</p>
+                        <p><strong>Möjliga extremvärden:</strong> {outliers.count} av {outliers.totalCount} numeriska värden ({formatPercent(outliers.count, outliers.totalCount)} %), enligt 1,5 × IQR. <button type="button" className="quality-info" aria-label="Information om IQR-metoden" title="IQR är avståndet mellan den första och tredje kvartilen. Värden under Q1 − 1,5 × IQR eller över Q3 + 1,5 × IQR markeras som möjliga extremvärden. Metoden markerar värden för granskning, inte som fel."><CircleHelp size={13} /></button> Extremvärden är inte nödvändigtvis fel.</p>
                         <button type="button" className="quality-action" onClick={() => excludeOutliers(column, outliers.keys)}>Exkludera extremvärden i {column}</button>
                         <p>Filtret kan ändras eller tas bort i datatabellen.</p>
                       </>
@@ -2122,6 +2341,7 @@ function App() {
                   </div>
                 )) : <p>{filteredRows.length ? 'Inga varningar upptäcktes.' : 'Inga rader att kontrollera.'}</p>}
               </section>}
+              </div>
               </div>
 
               <section className="results-panel">
@@ -2131,9 +2351,10 @@ function App() {
                 </div>
                 {error && <div className="error-banner" role="alert"><CircleHelp size={16} />{error}<button onClick={() => setError('')} aria-label="Stäng felmeddelande"><X size={15} /></button></div>}
                 {activeTab === 'chart' ? (
-                <div className="chart-editor">
+                <div className={`chart-editor${appearanceSidebarCollapsed ? ' appearance-collapsed' : ''}`}>
                     <div className="chart-preview">
-                    <div ref={chartCardRef} className={titleMargin > 84 ? 'chart-card chart-card-large-title' : 'chart-card'} style={{ backgroundColor }} onPointerDownCapture={startTextDrag} onClickCapture={(event) => {
+                    <div className="chart-preview-toolbar"><button type="button" className="button button-outline button-small" onClick={applyAutomaticLayout} disabled={!plotData.length || chartBounds.height <= 1}><Sparkles size={14} /> Automatisk layout</button></div>
+                    <div ref={chartCardRef} className={titleMargin > 84 ? 'chart-card chart-card-large-title' : 'chart-card'} style={{ backgroundColor, minHeight: chartHeight + 10 }} onPointerDownCapture={startTextDrag} onClickCapture={(event) => {
                       if (suppressChartClick.current) {
                         suppressChartClick.current = false
                         event.stopPropagation()
@@ -2190,19 +2411,20 @@ function App() {
                       if (target.closest('.xtitle')) focusOverviewField('chart-x-input')
                       if (target.closest('.ytitle')) focusOverviewField('chart-y-input')
                     }}>
-                      <button type="button" className="icon-button chart-axis-swap" aria-label="Byt plats på axlarna" title="Byt plats på axlarna" aria-pressed={swapAxes} onClick={() => setSwapAxes((current) => !current)}><ArrowLeftRight size={17} /></button>
+                      {chartType !== 'pie' && <button type="button" className="icon-button chart-axis-swap" aria-label="Byt plats på axlarna" title="Byt plats på axlarna" aria-pressed={swapAxes} onClick={() => setSwapAxes((current) => !current)}><ArrowLeftRight size={17} /></button>}
                       {plotData.length ? (
                         <Suspense fallback={<div className="chart-loading">Förbereder diagrammet…</div>}>
                           <Plot
                             data={displayData}
                             layout={layout}
                             config={PLOT_CONFIG}
-                            style={PLOT_STYLE}
+                            style={{ width: '100%', height: `${chartHeight}px` }}
                             useResizeHandler
                             onInitialized={(_figure, graphDiv) => { chartRef.current = graphDiv; measureChart() }}
                             onUpdate={(_figure, graphDiv) => { chartRef.current = graphDiv; measureChart() }}
                             onAfterPlot={measureChart}
                             onClick={(event: unknown) => {
+                              if (chartType === 'pie') return
                               if (!event || typeof event !== 'object' || !('points' in event) || !Array.isArray(event.points)) return
                               const point = event.points[0]
                               if (point && typeof point.curveNumber === 'number' && plotData[point.curveNumber]) {
@@ -2212,7 +2434,7 @@ function App() {
                           />
                         </Suspense>
                       ) : (
-                        <div className="chart-empty"><BarChart3 size={26} /><h3>{chartType === 'bar' && repeatedBarPositions && aggregation === 'none' ? 'Välj en sammanfattning' : 'Välj kolumner som passar diagrammet'}</h3><p>{chartType === 'bar' && repeatedBarPositions ? chartUnavailableReason('bar') : 'Kontrollera datatyperna och välj ett numeriskt värde att mäta.'}</p></div>
+                        <div className="chart-empty"><BarChart3 size={26} /><h3>{chartType === 'bar' && repeatedBarPositions && aggregation === 'none' ? 'Välj en sammanfattning' : 'Diagrammet kan inte visas'}</h3><p>{chartType === 'stack' ? stackError : chartType === 'bar' && repeatedBarPositions ? chartUnavailableReason('bar') : chartType === 'pie' ? 'Det finns inga ifyllda kategorier.' : 'Kontrollera datatyperna och välj ett numeriskt värde att mäta.'}</p></div>
                       )}
                       {plotData.length > 0 && layoutGuides.length > 0 && <svg className="layout-guides" style={{ left: guideOrigin.left, top: guideOrigin.top }} width={chartBounds.width} height={chartBounds.height} aria-hidden="true">
                         {layoutGuides.map((guide) => guide.axis === 'x'
@@ -2340,13 +2562,22 @@ function App() {
                     </div>
                     </div>
                     <div ref={appearanceRef} className="appearance-sidebar">
+                    {appearanceSidebarCollapsed && <button type="button" className="icon-button sidebar-restore" aria-label="Visa figurinställningar" title="Visa figurinställningar" aria-controls="appearance-panel-content" aria-expanded={false} onClick={() => setAppearanceSidebarCollapsed(false)}><PanelRightOpen size={18} /></button>}
+                    <div id="appearance-panel-content" hidden={appearanceSidebarCollapsed}>
                     <aside className="appearance-panel" aria-label="Anpassa figuren">
-                      <div className="appearance-heading"><Settings2 size={16} /><div><h2>Anpassa figuren</h2></div></div>
+                      <div className="appearance-heading"><Settings2 size={16} /><div><h2>Anpassa figuren</h2></div><button type="button" className="icon-button settings-search-toggle" aria-label={settingsSearchOpen ? 'Stäng sök inställningar' : 'Sök inställningar'} aria-expanded={settingsSearchOpen} onClick={() => setSettingsSearchOpen((open) => !open)}><Search size={16} /></button><button type="button" className="icon-button" aria-label="Minimera figurinställningar" title="Minimera figurinställningar" aria-controls="appearance-panel-content" aria-expanded onClick={() => setAppearanceSidebarCollapsed(true)}><PanelRightClose size={17} /></button></div>
+                      {settingsSearchOpen && <div className="settings-search">
+                        <label className="field-label">Sök inställning<input autoFocus value={settingsQuery} onChange={(event) => setSettingsQuery(event.target.value)} placeholder="Sök till exempel färg eller linje" /></label>
+                        {settingsQuery.trim() && <div className="settings-search-results">
+                          {settingSearchEntries.filter((entry) => matchesSettingSearch(entry, settingsQuery, chartType)).map((entry) => <button type="button" key={entry.section} onClick={() => { setAppearanceTab(entry.tab); setSettingsSearchTarget(entry.section); setSettingsSearchOpen(false); setSettingsQuery('') }}>{entry.label}</button>)}
+                          {!settingSearchEntries.some((entry) => matchesSettingSearch(entry, settingsQuery, chartType)) && <p className="field-help">Ingen inställning hittades.</p>}
+                        </div>}
+                      </div>}
                       <div className="appearance-tabs" role="tablist" aria-label="Inställningar för figuren">
                         {([{ value: 'overview', label: 'Översikt' }, { value: 'groups', label: 'Grupper' }, { value: 'elements', label: 'Element' }] as const).map((tab) => <button key={tab.value} role="tab" aria-selected={appearanceTab === tab.value} className={appearanceTab === tab.value ? 'active' : ''} onClick={() => setAppearanceTab(tab.value)}>{tab.label}</button>)}
                       </div>
                       {appearanceTab === 'overview' && <div className="settings-fields">
-                        <details className="advanced-settings overview-section">
+                        <details className="advanced-settings overview-section" data-search-section="titles">
                           <summary>Rubriker <ChevronDown size={14} /></summary>
                           <div className="overview-section-fields">
                             <div className="title-input-field field-label"><div className="title-input-heading"><label htmlFor="chart-title-input">Rubrik</label></div><input id="chart-title-input" value={title} onChange={(event) => { setTitle(event.target.value); setTitleCustomized(true) }} /></div>
@@ -2356,7 +2587,7 @@ function App() {
                             <p className="field-help">Dra rubrikerna för att flytta dem eller dubbelklicka för att ändra texten.</p>
                           </div>
                         </details>
-                        <details className="advanced-settings overview-section">
+                        <details className="advanced-settings overview-section" data-search-section="axis-labels">
                           <summary>Etiketter <ChevronDown size={14} /></summary>
                           <div className="overview-section-fields">
                             <label className="field-label">Etikett för x-axel<input id="chart-x-input" value={currentXLabel} onChange={(event) => (swapAxes ? updateOriginalYLabel : updateOriginalXLabel)(event.target.value)} /></label>
@@ -2366,38 +2597,80 @@ function App() {
                             <ColorField label="Färg på värdeetiketter" hexLabel="HEX-kod för värdeetiketter" value={valueLabelColor} onChange={setValueLabelColor} />
                           </div>
                         </details>
-                        <details className="advanced-settings overview-section">
+                        <details className="advanced-settings overview-section" data-search-section="axis-range">
                           <summary>{swapAxes ? 'X-axel' : 'Y-axel'} <ChevronDown size={14} /></summary>
                           <div className="overview-section-fields">
-                            <div className="axis-limits" onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); applyYAxisLimits() } }}>
+                            <div className="axis-limits" onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); applyYAxisLimits(); applyAxisTicks() } }}>
                               <div className="field-section-title">{swapAxes ? 'X-axelns' : 'Y-axelns'} gränser</div>
                               <div className="two-fields">
                                 <label className="field-label">Lägsta värde<input inputMode="decimal" value={yMinimum} onChange={(event) => { setYMinimum(event.target.value); setAxisError('') }} onBlur={applyYAxisLimits} placeholder="Auto" /></label>
                                 <label className="field-label">Högsta värde<input inputMode="decimal" value={yMaximum} onChange={(event) => { setYMaximum(event.target.value); setAxisError('') }} onBlur={applyYAxisLimits} placeholder="Auto" /></label>
                               </div>
+                              <label className="field-label axis-ticks-field">Axelvärden<input value={yTickValuesInput} onChange={(event) => { setYTickValuesInput(event.target.value); setAxisError('') }} onBlur={applyAxisTicks} placeholder="Auto" /></label>
+                              <p className="field-help">Ange värden i stigande ordning, separerade med semikolon, till exempel 0; 0,2; 0,4; 0,6; 0,8; 1.</p>
+                              <label className="field-label axis-ticks-field">Egna etiketter för axelvärden<input value={yTickLabelsInput} onChange={(event) => { setYTickLabelsInput(event.target.value); setAxisError('') }} onBlur={applyAxisTicks} placeholder="Valfritt" /></label>
+                              <p className="field-help">Valfritt: ange en etikett per axelvärde, separerade med semikolon.</p>
                               {axisError && <p className="color-error" role="alert">{axisError}</p>}
                             </div>
                           </div>
                         </details>
-                        <details className="advanced-settings overview-section">
+                        <details className="advanced-settings overview-section" data-search-section="appearance">
                           <summary>Utseende <ChevronDown size={14} /></summary>
                           <div className="overview-section-fields">
                             <label className="field-label">Färgtema<select value={paletteName} onChange={(event) => { setPaletteName(event.target.value); setSeriesStyles((current) => Object.fromEntries(Object.entries(current).map(([name, style]) => [name, { ...style, color: undefined }]))) }}><option value="ocean">Hav & salvia</option><option value="blue">Klar kontrast</option><option value="warm">Varma toner</option><option value="mono">Monokrom</option><option value="forest">Skog & mossa</option><option value="berry">Bär & blomma</option><option value="pastel">Mjuk pastell</option><option value="vivid">Tydliga färger</option></select></label>
+                            <label className="check-label"><input type="checkbox" checked={uniformSeriesColor !== null} onChange={(event) => setUniformSeriesColor(event.target.checked ? '#176b68' : null)} /><span>Samma färg för alla grupper</span></label>
+                            {uniformSeriesColor !== null && <ColorField label="Gemensam gruppfärg" hexLabel="HEX-kod för gemensam gruppfärg" value={uniformSeriesColor} onChange={setUniformSeriesColor} />}
+                            <label className="check-label"><input type="checkbox" checked={showLegend} onChange={(event) => setShowLegend(event.target.checked)} /><span>Visa teckenförklaring</span></label>
                             <label className="field-label">Typsnitt<select value={fontFamily} onChange={(event) => setFontFamily(event.target.value)}><option>Arial</option><option>Georgia</option><option>Verdana</option><option>Courier New</option></select></label>
-                            {chartType === 'line' && <label className="field-label">Linjetjocklek: {lineWidth}<input type="range" min="1" max="10" step="0.5" value={lineWidth} onChange={(event) => setLineWidth(Number(event.target.value))} /></label>}
                             {(chartType === 'bar' || chartType === 'histogram') && <label className="field-label">Stapeltjocklek: {barThickness}<input type="range" min="1" max="10" value={barThickness} onChange={(event) => setBarThickness(Number(event.target.value))} /></label>}
+                            <label className="field-label">Format för PNG-export<select value={exportFormat} onChange={(event) => setExportFormat(event.target.value as ExportFormat)}><option value="powerpoint">PowerPoint (16:9)</option><option value="a4">A4, liggande</option><option value="a5">A5, liggande</option><option value="custom">Eget format</option></select></label>
+                            {exportFormat === 'custom' && <div className="two-fields export-size-fields">
+                              <label className="field-label">Bredd (px)<input type="number" min="300" max="5000" step="1" value={customExportWidth} onChange={(event) => setCustomExportWidth(Number(event.target.value))} /></label>
+                              <label className="field-label">Höjd (px)<input type="number" min="300" max="5000" step="1" value={customExportHeight} onChange={(event) => setCustomExportHeight(Number(event.target.value))} /></label>
+                            </div>}
+                            <p className="field-help">Förhandsvisningen följer formatets proportioner. PNG-bilden exporteras i vald storlek.</p>
                           </div>
                         </details>
                       </div>}
                       {appearanceTab === 'groups' && <div className="settings-fields">
+                        {chartType !== 'pie' && <details className="advanced-settings overview-section" data-search-section="group-style" open>
+                          <summary>Vald grupp <ChevronDown size={14} /></summary>
+                          <div className="overview-section-fields">
                         <p className="field-help">Välj en grupp eller klicka på den i figuren. Ändringen gäller hela gruppen.</p>
                         {activeSeries
                           ? <><label className="field-label">Grupp<select value={activeSeries} onChange={(event) => setSelectedSeries(event.target.value)}>{plotData.map((trace) => <option key={trace.uid} value={trace.name}>{trace.name}</option>)}</select></label>{renderSeriesControls(activeSeries)}</>
                           : <p className="field-help">Det finns inga grupper att anpassa.</p>}
+                          </div>
+                        </details>}
+                        {chartType !== 'pie' && <details className="advanced-settings overview-section" data-search-section="group-labels">
+                          <summary>Värdeetiketter för alla <ChevronDown size={14} /></summary>
+                          <div className="overview-section-fields">
                         {chartType !== 'box' && <label className="check-label"><input type="checkbox" checked={plotData.length > 0 && (applyAllLabels ? sharedLabelOptions.showLabels : plotData.every((trace) => seriesStyles[trace.name]?.showLabels ?? showValueLabels))} onChange={(event) => { const checked = event.target.checked; setShowValueLabels(checked); if (applyAllLabels) setSharedLabelOptions((current) => ({ ...current, showLabels: checked })); setSeriesStyles((current) => Object.fromEntries(Object.entries(current).map(([name, style]) => [name, { ...style, showLabels: undefined }]))) }} /><span>Visa värdeetiketter för alla grupper</span></label>}
-                        {chartType === 'line' && <label className="field-label">Linjetyp för alla<select value={lineDash} onChange={(event) => { setLineDash(event.target.value as LineDash); setSeriesStyles((current) => Object.fromEntries(Object.entries(current).map(([name, style]) => [name, { ...style, dash: undefined }]))) }}><option value="solid">Heldragen</option><option value="dash">Streckad</option><option value="dot">Prickad</option></select></label>}
+                          </div>
+                        </details>}
+                        {chartType === 'scatter' && <details className="advanced-settings overview-section" data-search-section="regression">
+                          <summary>Regressionslinje <ChevronDown size={14} /></summary>
+                          <div className="overview-section-fields">
+                            <label className="check-label"><input type="checkbox" checked={showRegression} disabled={columnTypes[xColumn] !== 'number'} onChange={(event) => setShowRegression(event.target.checked)} /><span>Visa regressionslinje per grupp</span></label>
+                            <p className="field-help">Linjen beräknas för varje grupp utifrån de visade punkterna. Minst två punkter med olika numeriska x-värden krävs.</p>
+                            {columnTypes[xColumn] !== 'number' && <p className="field-help">Välj en numerisk x-variabel för att visa regressionslinjer.</p>}
+                            {showRegression && columnTypes[xColumn] === 'number' && plotData.some((trace) => !regressionLine(chartRows.filter((row) => !groupColumn || labelOf(row[groupColumn]) === trace.name), xColumn, valueColumn)) && <p className="field-help">Regressionslinje kan inte beräknas för grupper som saknar tillräcklig variation i x-värdena.</p>}
+                          </div>
+                        </details>}
+                        {chartType === 'line' && <>
+                        <details className="advanced-settings overview-section" data-search-section="line-style">
+                          <summary>Linjer för alla grupper <ChevronDown size={14} /></summary>
+                          <div className="overview-section-fields">
+                          <label className="field-label">Punkter på linjer<select value={lineMarkerMode} onChange={(event) => setLineMarkerMode(event.target.value as LineMarkerMode)}><option value="automatic">Automatiskt</option><option value="show">Visa alltid</option><option value="hide">Dölj alltid</option></select></label>
+                          <p className="field-help">Automatiskt: punkter visas vid högst 10 linjer och döljs när det finns fler.</p>
+                          <label className="field-label">Linjetyp för alla<select value={lineDash} onChange={(event) => { setLineDash(event.target.value as LineDash); setSeriesStyles((current) => Object.fromEntries(Object.entries(current).map(([name, style]) => [name, { ...style, dash: undefined }]))) }}><option value="solid">Heldragen</option><option value="dash">Streckad</option><option value="dot">Prickad</option></select></label>
+                          <label className="field-label">Linjetjocklek för alla: {lineWidth}<input type="range" min="1" max="10" step="0.5" value={lineWidth} onChange={(event) => { setLineWidth(Number(event.target.value)); setSeriesStyles((current) => Object.fromEntries(Object.entries(current).map(([name, style]) => [name, { ...style, width: undefined }]))) }} /></label>
+                          </div>
+                        </details>
+                        </>}
+                        {chartType === 'pie' && <p className="field-help">Cirkeldiagrammets färger ändras med färgtemat under Översikt.</p>}
                       </div>}
-                      {appearanceTab === 'elements' && <div className="settings-fields">
+                      {appearanceTab === 'elements' && <div className="settings-fields" data-search-section="elements">
                         <ColorField label="Bakgrundsfärg" hexLabel="HEX-kod för bakgrund" value={backgroundColor} onChange={setBackgroundColor} />
                         <div className="element-section"><div className="field-section-title">Bilder och logotyper</div><button className="button button-outline button-small" onClick={() => imageInput.current?.click()}><Plus size={14} /> Lägg till bild</button>
                           <p className="field-help">Dra bilden i figuren och dra i en kant eller ett hörn för att ändra storlek.</p>
@@ -2428,6 +2701,7 @@ function App() {
                       </div>
                       {layoutMessage && <p className="layout-template-message" role="status">{layoutMessage}</p>}
                     </section>
+                    </div>
                     </div>
                 </div>
                 ) : (

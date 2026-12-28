@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { canvasToPaper, formatValueLabel, histogramLabelTemplate, moveTitlePosition, paperToCanvas, parseAxisLimits, resolveLabelOptions } from '../src/chartFormatting.ts'
+import { canvasToPaper, formatValueLabel, histogramLabelTemplate, moveTitlePosition, paperToCanvas, parseAxisLimits, parseAxisTicks, resolveLabelOptions, resolveLineMarkers, resolveSeriesColor } from '../src/chartFormatting.ts'
 
 test('rubrikpositioner bevaras vid flytt och olika diagramstorlekar', () => {
   const preview = { width: 761, height: 410, plotLeft: 58, plotTop: 66, plotWidth: 675, plotHeight: 248 }
@@ -43,6 +43,32 @@ test('axelgränser tillåter automatiska och decimala värden men avvisar ogilti
   assert.deepEqual(parseAxisLimits('60,5', ''), { limits: [60.5, null] })
   assert.ok(parseAxisLimits('100', '60').error)
   assert.ok(parseAxisLimits('fel', '100').error)
+})
+
+test('axelvärden och valfria etiketter tillåter decimalcomma och validerar ordning och antal', () => {
+  assert.deepEqual(parseAxisTicks('', ''), { ticks: null })
+  assert.deepEqual(parseAxisTicks('0; 0,2; 0,4; 1', ''), {
+    ticks: { values: [0, 0.2, 0.4, 1], labels: null },
+  })
+  assert.deepEqual(parseAxisTicks('0; 0,5; 1', 'Låg; Mitten; Hög'), {
+    ticks: { values: [0, 0.5, 1], labels: ['Låg', 'Mitten', 'Hög'] },
+  })
+  assert.ok(parseAxisTicks('0; 1; 0,5', '').error)
+  assert.ok(parseAxisTicks('0; fel', '').error)
+  assert.ok(parseAxisTicks('0; 1', 'Noll').error)
+})
+
+test('automatisk markörvisning döljer punkter vid fler än tio linjer och manuella val styr alltid', () => {
+  assert.equal(resolveLineMarkers('automatic', 10), true)
+  assert.equal(resolveLineMarkers('automatic', 11), false)
+  assert.equal(resolveLineMarkers('show', 20), true)
+  assert.equal(resolveLineMarkers('hide', 1), false)
+})
+
+test('gruppfärg åsidosätter gemensam färg men arv fungerar när gruppfärg saknas', () => {
+  assert.equal(resolveSeriesColor('#ffff00', '#888888', '#176b68'), '#ffff00')
+  assert.equal(resolveSeriesColor(undefined, '#888888', '#176b68'), '#888888')
+  assert.equal(resolveSeriesColor(undefined, null, '#176b68'), '#176b68')
 })
 
 test('gemensamma etikettval ersätter gruppens val utan att ändra dem', () => {

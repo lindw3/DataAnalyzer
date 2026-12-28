@@ -3,6 +3,18 @@ import assert from 'node:assert/strict'
 import { aggregateRows, assessDataQuality, countPlottableRows, filterRows, hasRepeatedBarPositions, inferColumnTypes, rowsFromMatrix, valueFilterKey } from '../src/data.ts'
 import { demoDataset } from '../src/demo.ts'
 
+test('årtal identifieras som kategorier endast när både namn och värden passar', () => {
+  const data = rowsFromMatrix([
+    ['År', 'YEAR', 'Calendar_year', 'Belopp', 'Årlig kostnad', 'Årtal'],
+    [2024, '2023', '2022', 2024, 2024, 'okänt'],
+    [2025, '2024', '2023', 2025, 2025, '2024'],
+  ])
+  assert.deepEqual(inferColumnTypes(data), {
+    År: 'text', YEAR: 'text', Calendar_year: 'text', Belopp: 'number', 'Årlig kostnad': 'number', Årtal: 'text',
+  })
+  assert.equal(inferColumnTypes(rowsFromMatrix([['Year'], [123], [124]])).Year, 'number')
+})
+
 test('exempeldatan innehåller 100 personer över fem år och går att gruppera', () => {
   assert.equal(demoDataset.rows.length, 500)
   assert.equal(new Set(demoDataset.rows.map((row) => row.Person)).size, 100)
