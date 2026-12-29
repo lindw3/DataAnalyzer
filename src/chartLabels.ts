@@ -3,7 +3,7 @@ export type LabelCandidate = Rectangle & { text: string }
 export type Point = { x: number; y: number }
 export type LineLabelCandidate = LabelCandidate & { point: Point; series: number }
 
-export function preferOuterLineLabels(labels: LineLabelCandidate[], lines: Point[][]): LineLabelCandidate[] {
+export function preferOuterLineLabels<T extends LineLabelCandidate>(labels: T[], lines: Point[][]): T[] {
   if (lines.length !== 2) return labels
   const buckets = lines.map((points) => {
     const result = new Map<number, Point[]>()
@@ -34,7 +34,7 @@ const intersectionArea = (a: Rectangle, b: Rectangle): number =>
   Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x))
   * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y))
 
-export function dodgeLabels(labels: LabelCandidate[], obstacles: Rectangle[], bounds: Rectangle): LabelCandidate[] {
+export function dodgeLabels<T extends LabelCandidate>(labels: T[], obstacles: Rectangle[], bounds: Rectangle): T[] {
   const cellSize = 48
   const grid = new Map<string, Rectangle[]>()
   const cells = (rect: Rectangle) => {

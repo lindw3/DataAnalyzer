@@ -57,7 +57,9 @@ import { demoDataset } from './demo'
 import { canvasToPaper, formatValueLabel, histogramLabelTemplate, moveTitlePosition, paperToCanvas, parseAxisLimits, parseAxisTicks, resolveLabelOptions, resolveLineMarkers, resolveSeriesColor, type AxisLimits, type ChartBounds, type ChartPoint, type LabelFormat, type LabelOptions, type LineMarkerMode } from './chartFormatting'
 import { measureChartLabels, type PlacedLabel } from './measureChartLabels'
 import ImageCrop from './ImageCrop'
-import { expandTextSelection, groupTexts, snapMovement, ungroupTexts, unionRects, type LayoutGuide, type LayoutRect } from './layoutHelpers'
+import { expandTextSelection, groupTexts, snapMovement, ungroupTexts, unionRects, type LayoutGuide, type LayoutRect, type PopupAnchor } from './layoutHelpers'
+import { FloatingPopover } from './FloatingPopover'
+import HeroCarousel from './HeroCarousel'
 import { createLayoutTemplate, parseLayoutTemplate, type ChartImage, type ChartText } from './layoutTemplate'
 import './App.css'
 
@@ -71,9 +73,10 @@ const Plot = lazy(async () => {
 
 type Screen = 'home' | 'studio'
 type ChartType = 'bar' | 'line' | 'scatter' | 'histogram' | 'box' | 'stack' | 'pie'
+type ChartOptionType = ChartType | 'scatterRegression'
 type LineDash = 'solid' | 'dash' | 'dot'
 type ExportFormat = 'powerpoint' | 'a4' | 'a5' | 'custom'
-type SeriesStyle = { color?: string; dash?: LineDash; width?: number; showLabels?: boolean; labelFormat?: LabelFormat; decimals?: number }
+type SeriesStyle = { color?: string; dash?: LineDash; width?: number; showLabels?: boolean; labelColor?: string; labelFormat?: LabelFormat; decimals?: number }
 type AppearanceTab = 'overview' | 'groups' | 'elements'
 const settingSearchEntries: { label: string; keywords: string; tab: AppearanceTab; section: string; charts?: ChartType[] }[] = [
   { label: 'Rubrik och underrubrik', keywords: 'titel text storlek färg rubrikfärg centrering fet kursiv', tab: 'overview', section: 'titles' },
@@ -81,17 +84,16 @@ const settingSearchEntries: { label: string; keywords: string; tab: AppearanceTa
   { label: 'Axelgränser och axelvärden', keywords: 'skala min max brytpunkter etiketter gränser', tab: 'overview', section: 'axis-range' },
   { label: 'Färgtema och teckenförklaring', keywords: 'legend färg bakgrund tema typsnitt export png format bredd höjd', tab: 'overview', section: 'appearance' },
   { label: 'Vald grupp', keywords: 'färg linjetyp linjetjocklek etiketter grupp decimal procent', tab: 'groups', section: 'group-style' },
-  { label: 'Värdeetiketter för alla grupper', keywords: 'tal procent decimaler', tab: 'groups', section: 'group-labels' },
-  { label: 'Linjer och punkter för alla grupper', keywords: 'markörer linjetyp linjetjocklek', tab: 'groups', section: 'line-style', charts: ['line'] },
-  { label: 'Regressionslinje', keywords: 'trendlinje samband regression', tab: 'groups', section: 'regression', charts: ['scatter'] },
+  { label: 'Värdeetiketter', keywords: 'tal procent decimaler färg visa etiketter', tab: 'overview', section: 'value-labels' },
+  { label: 'Linjer och punkter', keywords: 'markörer linjetyp linjetjocklek', tab: 'overview', section: 'line-style', charts: ['line'] },
   { label: 'Bilder, textrutor och bakgrund', keywords: 'logotyp bild text färg beskär storlek', tab: 'elements', section: 'elements' },
 ]
 const matchesSettingSearch = (entry: typeof settingSearchEntries[number], query: string, chartType: ChartType) =>
   (!entry.charts || entry.charts.includes(chartType)) && (chartType !== 'pie' || entry.tab !== 'groups')
   && query.trim().toLocaleLowerCase('sv-SE').split(/\s+/).every((word) => `${entry.label} ${entry.keywords}`.toLocaleLowerCase('sv-SE').includes(word))
-type SeriesPopup = { name: string; x: number; y: number }
+type SeriesPopup = { name: string } & PopupAnchor
 type TitleKind = 'title' | 'subtitle'
-type TitlePopup = { kind: TitleKind; x: number; edge: 'top' | 'bottom'; offset: number; maxHeight: number }
+type TitlePopup = { kind: TitleKind } & PopupAnchor
 type EditingText = { text: string; left: number; top: number } & ({ kind: 'box'; id: string } | { kind: TitleKind })
 type OverlayRect = { left: number; top: number; width: number; height: number }
 type ImageHandle = 'move' | 'left' | 'right' | 'top' | 'bottom' | 'corner'
@@ -122,7 +124,7 @@ interface ChartConfiguration {
   axisTitleColor: string
   axisTickColor: string
   showValueLabels: boolean
-  applyAllLabels: boolean
+  automaticLabels: boolean
   sharedLabelOptions: LabelOptions
   xLabel: string
   yLabel: string
@@ -139,6 +141,10 @@ interface ChartConfiguration {
   paletteName: string
   uniformSeriesColor: string | null
   showLegend: boolean
+  legendPosition: ChartPoint | null
+  xTitlePosition: ChartPoint | null
+  yTitlePosition: ChartPoint | null
+  labelOffsets: Record<string, ChartPoint>
   exportFormat: ExportFormat
   customExportWidth: number
   customExportHeight: number
@@ -203,11 +209,12 @@ const aggregationHelp: Record<Aggregation, string> = {
   count: 'Antal ifyllda värden per axelvärde och eventuell uppdelning.',
 }
 
-const chartOptions: { value: ChartType; label: string; icon: typeof BarChart3 }[] = [
+const chartOptions: { value: ChartOptionType; label: string; icon: typeof BarChart3 }[] = [
   { value: 'bar', label: 'Staplar', icon: BarChart3 },
   { value: 'line', label: 'Linje', icon: LineChart },
   { value: 'stack', label: 'Staplad yta', icon: AreaChart },
   { value: 'scatter', label: 'Punkter', icon: Circle },
+  { value: 'scatterRegression', label: 'Punkter med regressionslinje', icon: Circle },
   { value: 'histogram', label: 'Histogram', icon: BarChart3 },
   { value: 'box', label: 'Boxplot', icon: Layers3 },
   { value: 'pie', label: 'Cirkel', icon: PieChart },
@@ -223,6 +230,11 @@ const suggestChartTitle = (chartType: ChartType, valueColumn: string, xColumn: s
 
 const safeText = (value: string): string =>
   value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+const contrastColor = (background: string): string => {
+  const [r = 255, g = 255, b = 255] = background.match(/\d+/g)?.map(Number) ?? []
+  return r * 0.299 + g * 0.587 + b * 0.114 > 150 ? '#20322e' : '#ffffff'
+}
 
 const labelOf = (value: unknown): string => (value === null || value === undefined ? 'Saknas' : String(value))
 
@@ -259,7 +271,7 @@ const createInitialChartConfiguration = (): ChartConfiguration => ({
   axisTitleColor: '#68736f',
   axisTickColor: '#74807b',
   showValueLabels: false,
-  applyAllLabels: false,
+  automaticLabels: false,
   sharedLabelOptions: { showLabels: false, labelFormat: 'number', decimals: 1 },
   xLabel: 'År',
   yLabel: 'Arbetstrivsel (%)',
@@ -276,6 +288,10 @@ const createInitialChartConfiguration = (): ChartConfiguration => ({
   paletteName: 'ocean',
   uniformSeriesColor: null,
   showLegend: true,
+  legendPosition: null,
+  xTitlePosition: null,
+  yTitlePosition: null,
+  labelOffsets: {},
   exportFormat: 'powerpoint',
   customExportWidth: 1600,
   customExportHeight: 900,
@@ -299,6 +315,10 @@ const cloneChartConfiguration = (config: ChartConfiguration): ChartConfiguration
   ...config,
   titlePosition: config.titlePosition ? { ...config.titlePosition } : null,
   subtitlePosition: config.subtitlePosition ? { ...config.subtitlePosition } : null,
+  legendPosition: config.legendPosition ? { ...config.legendPosition } : null,
+  xTitlePosition: config.xTitlePosition ? { ...config.xTitlePosition } : null,
+  yTitlePosition: config.yTitlePosition ? { ...config.yTitlePosition } : null,
+  labelOffsets: Object.fromEntries(Object.entries(config.labelOffsets).map(([key, offset]) => [key, { ...offset }])),
   yLimits: [...config.yLimits],
   yTickValues: config.yTickValues ? [...config.yTickValues] : null,
   yTickLabels: config.yTickLabels ? [...config.yTickLabels] : null,
@@ -470,27 +490,26 @@ interface SeriesControlsProps {
   style: SeriesStyle | undefined
   defaultDash: LineDash
   defaultWidth: number
-  defaultShowLabels: boolean
+  defaultLabelOptions: LabelOptions
+  defaultLabelColor: string
   compact?: boolean
-  applyToAll: boolean
-  onApplyToAllChange: (enabled: boolean) => void
   onChange: (style: SeriesStyle) => void
 }
 
-function SeriesControls({ name, chartType, color, style, defaultDash, defaultWidth, defaultShowLabels, compact, applyToAll, onApplyToAllChange, onChange }: SeriesControlsProps) {
+function SeriesControls({ name, chartType, color, style, defaultDash, defaultWidth, defaultLabelOptions, defaultLabelColor, compact, onChange }: SeriesControlsProps) {
   const hasLabels = chartType !== 'box'
   return (
     <>
       <ColorField label={`Färg för ${name}`} hexLabel={`HEX-kod för ${name}`} value={color} onChange={(value) => onChange({ color: value })} />
       {chartType === 'line' && <label className="field-label">Linjetyp för {name}<select value={style?.dash ?? defaultDash} onChange={(event) => onChange({ dash: event.target.value as LineDash })}><option value="solid">Heldragen</option><option value="dash">Streckad</option><option value="dot">Prickad</option></select></label>}
       {chartType === 'line' && <label className="field-label">Linjetjocklek för {name}: {style?.width ?? defaultWidth}<input type="range" min="1" max="10" step="0.5" value={style?.width ?? defaultWidth} onChange={(event) => onChange({ width: Number(event.target.value) })} /></label>}
-      {hasLabels && <label className="check-label"><input type="checkbox" checked={style?.showLabels ?? defaultShowLabels} onChange={(event) => onChange({ showLabels: event.target.checked })} /><span>Visa värdeetiketter för {name}</span></label>}
+      {hasLabels && <label className="check-label"><input type="checkbox" checked={style?.showLabels ?? defaultLabelOptions.showLabels} onChange={(event) => onChange({ showLabels: event.target.checked })} /><span>Visa värdeetiketter för {name}</span></label>}
       {!compact && hasLabels && (
         <>
-          <label className="field-label">Format för värdeetiketter<select value={style?.labelFormat ?? 'number'} onChange={(event) => onChange({ labelFormat: event.target.value as LabelFormat })}><option value="number">Tal</option><option value="percent">Procent (25 blir 25 %)</option><option value="fraction">Andel till procent (0,25 blir 25 %)</option></select></label>
-          <label className="field-label">Antal decimaler<select value={style?.decimals ?? 1} onChange={(event) => onChange({ decimals: Number(event.target.value) })}>{[0, 1, 2, 3, 4].map((digits) => <option key={digits} value={digits}>{digits}</option>)}</select></label>
+          <ColorField label={`Färg på värdeetiketter för ${name}`} hexLabel={`HEX-kod för värdeetiketter för ${name}`} value={style?.labelColor ?? defaultLabelColor} onChange={(value) => onChange({ labelColor: value })} />
+          <label className="field-label">Format för värdeetiketter<select value={style?.labelFormat ?? defaultLabelOptions.labelFormat} onChange={(event) => onChange({ labelFormat: event.target.value as LabelFormat })}><option value="number">Tal</option><option value="percent">Procent (25 blir 25 %)</option><option value="fraction">Andel till procent (0,25 blir 25 %)</option></select></label>
+          <label className="field-label">Antal decimaler<select value={style?.decimals ?? defaultLabelOptions.decimals} onChange={(event) => onChange({ decimals: Number(event.target.value) })}>{[0, 1, 2, 3, 4].map((digits) => <option key={digits} value={digits}>{digits}</option>)}</select></label>
           <p className="field-help">Formatet ändrar bara etiketten. Andelar beräknas inte automatiskt.</p>
-          <label className="check-label"><input type="checkbox" checked={applyToAll} onChange={(event) => onApplyToAllChange(event.target.checked)} /><span>Applicera på alla grupper</span></label>
         </>
       )}
       {!compact && !hasLabels && <p className="field-help">Värdeetiketter är inte tillgängliga för boxplot.</p>}
@@ -564,7 +583,7 @@ function App() {
   const [axisTitleColor, setAxisTitleColor] = useState('#68736f')
   const [axisTickColor, setAxisTickColor] = useState('#74807b')
   const [showValueLabels, setShowValueLabels] = useState(false)
-  const [applyAllLabels, setApplyAllLabels] = useState(false)
+  const [automaticLabels, setAutomaticLabels] = useState(false)
   const [sharedLabelOptions, setSharedLabelOptions] = useState<LabelOptions>({ showLabels: false, labelFormat: 'number', decimals: 1 })
   const [xLabel, setXLabel] = useState('År')
   const [yLabel, setYLabel] = useState('Arbetstrivsel (%)')
@@ -582,6 +601,10 @@ function App() {
   const [paletteName, setPaletteName] = useState('ocean')
   const [uniformSeriesColor, setUniformSeriesColor] = useState<string | null>(null)
   const [showLegend, setShowLegend] = useState(true)
+  const [legendPosition, setLegendPosition] = useState<ChartPoint | null>(null)
+  const [xTitlePosition, setXTitlePosition] = useState<ChartPoint | null>(null)
+  const [yTitlePosition, setYTitlePosition] = useState<ChartPoint | null>(null)
+  const [labelOffsets, setLabelOffsets] = useState<Record<string, ChartPoint>>({})
   const [exportFormat, setExportFormat] = useState<ExportFormat>('powerpoint')
   const [customExportWidth, setCustomExportWidth] = useState(1600)
   const [customExportHeight, setCustomExportHeight] = useState(900)
@@ -602,7 +625,7 @@ function App() {
   const [overviewFieldToFocus, setOverviewFieldToFocus] = useState<string | null>(null)
   const [seriesPopup, setSeriesPopup] = useState<SeriesPopup | null>(null)
   const [titlePopup, setTitlePopup] = useState<TitlePopup | null>(null)
-  const [elementPopup, setElementPopup] = useState<{ id: string; x: number; y: number } | null>(null)
+  const [elementPopup, setElementPopup] = useState<({ id: string } & PopupAnchor) | null>(null)
   const [multiSelectModifier, setMultiSelectModifier] = useState(false)
   const [backgroundColor, setBackgroundColor] = useState('#ffffff')
   const [images, setImages] = useState<ChartImage[]>([])
@@ -669,7 +692,7 @@ function App() {
     axisTitleColor,
     axisTickColor,
     showValueLabels,
-    applyAllLabels,
+    automaticLabels,
     sharedLabelOptions,
     xLabel,
     yLabel,
@@ -686,6 +709,10 @@ function App() {
     paletteName,
     uniformSeriesColor,
     showLegend,
+    legendPosition,
+    xTitlePosition,
+    yTitlePosition,
+    labelOffsets,
     exportFormat,
     customExportWidth,
     customExportHeight,
@@ -736,7 +763,7 @@ function App() {
     setAxisTitleColor(config.axisTitleColor)
     setAxisTickColor(config.axisTickColor)
     setShowValueLabels(config.showValueLabels)
-    setApplyAllLabels(config.applyAllLabels)
+    setAutomaticLabels(config.automaticLabels)
     setSharedLabelOptions(config.sharedLabelOptions)
     setXLabel(config.xLabel)
     setYLabel(config.yLabel)
@@ -753,6 +780,10 @@ function App() {
     setPaletteName(config.paletteName)
     setUniformSeriesColor(config.uniformSeriesColor)
     setShowLegend(config.showLegend)
+    setLegendPosition(config.legendPosition)
+    setXTitlePosition(config.xTitlePosition)
+    setYTitlePosition(config.yTitlePosition)
+    setLabelOffsets(config.labelOffsets)
     setExportFormat(config.exportFormat)
     setCustomExportWidth(config.customExportWidth)
     setCustomExportHeight(config.customExportHeight)
@@ -789,32 +820,15 @@ function App() {
   const activeChart = chartTabs.find((tab) => tab.id === activeChartId) ?? chartTabs[0]
 
   const selectSeriesFromChart = (name: string, clientX: number, clientY: number) => {
-    const rect = chartCardRef.current?.getBoundingClientRect()
-    if (!rect) return
     setTitlePopup(null)
     setSelectedSeries(name)
-    setSeriesPopup({
-      name,
-      x: Math.max(8, Math.min(clientX - rect.left + 12, rect.width - 244)),
-      y: Math.max(8, Math.min(clientY - rect.top + 12, rect.height - 230)),
-    })
+    setSeriesPopup({ name, x: clientX, top: clientY, bottom: clientY })
   }
 
   const selectTitleFromChart = (kind: TitleKind, annotation: Element, clientX: number) => {
-    const card = chartCardRef.current?.getBoundingClientRect()
-    if (!card) return
     const rect = annotation.getBoundingClientRect()
-    const above = rect.top - card.top - 8
-    const below = card.bottom - rect.bottom - 8
-    const edge = below >= above ? 'top' : 'bottom'
     setSeriesPopup(null)
-    setTitlePopup({
-      kind,
-      x: Math.max(8, Math.min(clientX - card.left + 12, card.width - 244)),
-      edge,
-      offset: edge === 'top' ? rect.bottom - card.top + 8 : card.bottom - rect.top + 8,
-      maxHeight: Math.max(0, (edge === 'top' ? below : above) - 8),
-    })
+    setTitlePopup({ kind, x: clientX, top: rect.top, bottom: rect.bottom })
   }
 
   useEffect(() => {
@@ -842,21 +856,7 @@ function App() {
   }, [seriesPopup, titlePopup, elementPopup])
 
   const updateSeriesStyle = (name: string, update: SeriesStyle) => {
-    if (!applyAllLabels) {
-      setSeriesStyles((current) => ({ ...current, [name]: { ...current[name], ...update } }))
-      return
-    }
-    const { showLabels, labelFormat, decimals, ...groupStyle } = update
-    if (showLabels !== undefined || labelFormat !== undefined || decimals !== undefined) {
-      setSharedLabelOptions((current) => ({
-        showLabels: showLabels ?? current.showLabels,
-        labelFormat: labelFormat ?? current.labelFormat,
-        decimals: decimals ?? current.decimals,
-      }))
-    }
-    if (groupStyle.color !== undefined || groupStyle.dash !== undefined || groupStyle.width !== undefined) {
-      setSeriesStyles((current) => ({ ...current, [name]: { ...current[name], ...groupStyle } }))
-    }
+    setSeriesStyles((current) => ({ ...current, [name]: { ...current[name], ...update } }))
   }
 
   const applyYAxisLimits = () => {
@@ -902,6 +902,11 @@ function App() {
     if (!settingsSearchTarget) return
     const frame = requestAnimationFrame(() => {
       const section = appearanceRef.current?.querySelector(`[data-search-section="${settingsSearchTarget}"]`)
+      let parent = section?.parentElement?.closest('details')
+      while (parent) {
+        parent.open = true
+        parent = parent.parentElement?.closest('details') ?? null
+      }
       if (section instanceof HTMLDetailsElement) section.open = true
       section?.scrollIntoView({ block: 'nearest' })
       if (section instanceof HTMLDetailsElement) section.querySelector('summary')?.focus()
@@ -1109,11 +1114,13 @@ function App() {
     })
   }
 
-  const selectChartType = (nextChartType: ChartType) => {
-    setChartType(nextChartType)
+  const selectChartType = (nextChartType: ChartOptionType) => {
+    const type: ChartType = nextChartType === 'scatterRegression' ? 'scatter' : nextChartType
+    setChartType(type)
+    setShowRegression(nextChartType === 'scatterRegression')
     setSeriesPopup(null)
     setTitlePopup(null)
-    if (!titleCustomized) setTitle(suggestChartTitle(nextChartType, valueColumn, xColumn))
+    if (!titleCustomized) setTitle(suggestChartTitle(type, valueColumn, xColumn))
   }
 
   const filteredRows = useMemo(
@@ -1188,27 +1195,31 @@ function App() {
     () => hasRepeatedBarPositions(analyzedRows, xColumn, valueColumn, groupColumn, columnTypes[xColumn]),
     [analyzedRows, xColumn, valueColumn, groupColumn, columnTypes],
   )
-  const recommendedCharts = new Set<ChartType>()
+  const recommendedCharts = new Set<ChartOptionType>()
   if (timeX) recommendedCharts.add('line')
-  else if (continuousX) recommendedCharts.add('scatter')
+  else if (continuousX) {
+    recommendedCharts.add('scatter')
+    recommendedCharts.add('scatterRegression')
+  }
   else recommendedCharts.add('bar')
   if (aggregation === 'none' && numericColumns.includes(valueColumn)) {
     recommendedCharts.add('histogram')
     recommendedCharts.add('box')
   }
-  const chartCategories: { label: string; types: ChartType[] }[] = [
+  const chartCategories: { label: string; types: ChartOptionType[] }[] = [
     { label: 'Jämföra kategorier och utveckling', types: ['bar', 'line', 'stack'] },
-    { label: 'Samband mellan variabler', types: ['scatter'] },
+    { label: 'Samband mellan variabler', types: ['scatter', 'scatterRegression'] },
     { label: 'Fördelningar', types: ['histogram', 'box', 'pie'] },
   ]
   const stackError = useMemo(
     () => validateStack(analyzedRows, xColumn, valueColumn, groupColumn),
     [analyzedRows, xColumn, valueColumn, groupColumn],
   )
-  const chartUnavailableReason = (type: ChartType) => {
+  const chartUnavailableReason = (type: ChartOptionType) => {
     if (type === 'bar' && repeatedBarPositions) return aggregation === 'none'
       ? 'Flera rader har samma axelvärde i en grupp. Välj en sammanfattning, till exempel medelvärde.'
       : 'Flera sammanfattningar hamnar på samma stapel. Kontrollera datatyperna för axel- och uppdelningsvariablerna.'
+    if (type === 'scatterRegression' && columnTypes[xColumn] !== 'number') return 'Välj en numerisk x-variabel för att visa regressionslinjer.'
     if ((type === 'histogram' || type === 'box') && aggregation !== 'none') return 'Välj Visa alla värden för att använda den här diagramtypen.'
     if ((type === 'histogram' || type === 'box') && !numericColumns.includes(valueColumn)) return 'Välj en numerisk variabel för att visa en fördelning.'
     if (type === 'stack') return stackError
@@ -1224,19 +1235,24 @@ function App() {
     if (chartType === 'pie') {
       const { labels, values } = categoryCounts(chartRows, xColumn)
       if (!values.length) return []
-      return [{ type: 'pie' as const, name: xColumn, uid: 'pie', labels, values, marker: { color: palette[0], colors: labels.map((_, index) => palette[index % palette.length]) }, textinfo: 'percent' as const, hoverinfo: 'none' as const, showlegend: showLegend, sort: false }]
+      return [{ type: 'pie' as const, name: xColumn, uid: 'pie', labels, values, marker: { color: palette[0], colors: labels.map((_, index) => palette[index % palette.length]) }, textinfo: 'percent' as const, textposition: 'inside' as const, insidetextorientation: 'horizontal' as const, textfont: { color: 'rgba(0,0,0,0)' }, hoverinfo: 'none' as const, showlegend: showLegend, sort: false }]
     }
     const groups = groupColumn
       ? [...new Set(chartRows.map((row) => labelOf(row[groupColumn])))]
       : ['']
     const showLineMarkers = resolveLineMarkers(lineMarkerMode, groups.length)
 
+    // Etiketter från Automatisk layout döljs om diagrammet senare blir för tätt.
+    const pointCount = chartType === 'histogram' ? chartRows.length : chartRows.filter((row) => row[xColumn] !== null && getNumeric(row[valueColumn]) !== null).length
+    const hideDenseLabels = automaticLabels && !shouldShowAutomaticLabels(chartType, groups.length, pointCount)
+
     return groups.map((group, index) => {
       const rows = chartRows.filter((row) => !groupColumn || labelOf(row[groupColumn]) === group)
       const name = group || valueColumn
       const style = seriesStyles[name]
       const color = resolveSeriesColor(style?.color, uniformSeriesColor, palette[index % palette.length])
-      const { showLabels: labels, labelFormat, decimals } = resolveLabelOptions(style, showValueLabels, applyAllLabels ? sharedLabelOptions : null)
+      const { showLabels, labelFormat, decimals } = resolveLabelOptions(style, showValueLabels, sharedLabelOptions)
+      const labels = showLabels && (!hideDenseLabels || style?.showLabels === true)
       const common = { name, uid: `series-${index}`, marker: { color }, showlegend: Boolean(groupColumn) && showLegend, hoverinfo: 'none' as const }
 
       if (chartType === 'histogram') {
@@ -1302,7 +1318,7 @@ function App() {
         marker: { color, size: chartType === 'line' && !showLineMarkers ? 0 : 8, line: { color: '#ffffff', width: 1.5 } },
       }
     })
-  }, [chartRows, dataset, valueColumn, paletteName, uniformSeriesColor, showLegend, groupColumn, chartType, xColumn, xColumnType, lineDash, lineMarkerMode, lineWidth, showValueLabels, seriesStyles, applyAllLabels, sharedLabelOptions, swapAxes, repeatedBarPositions, stackError])
+  }, [chartRows, dataset, valueColumn, paletteName, uniformSeriesColor, showLegend, groupColumn, chartType, xColumn, xColumnType, lineDash, lineMarkerMode, lineWidth, showValueLabels, seriesStyles, automaticLabels, sharedLabelOptions, swapAxes, repeatedBarPositions, stackError])
 
   const originalXLabel = chartType === 'histogram'
     ? histogramXLabel ?? valueColumn
@@ -1366,18 +1382,34 @@ function App() {
       plot_bgcolor: backgroundColor,
       separators: ', ',
       font: { family: fontFamily, color: '#68736f', size: 12 },
-      annotations: [...annotations, ...titleAnnotations(chartBounds), ...labelPositions.map((label) => ({
+      annotations: [...annotations, ...titleAnnotations(chartBounds), ...(chartType === 'pie' ? [] : [
+        { name: 'xtitle', position: xTitlePosition, text: currentXLabel, textangle: 0 },
+        { name: 'ytitle', position: yTitlePosition, text: currentYLabel, textangle: -90 },
+      ]).flatMap(({ position, text, ...annotation }) => position && text ? [{
+        ...annotation,
+        ...canvasToPaper(position, chartBounds),
+        text: safeText(text),
+        xref: 'paper' as const,
+        yref: 'paper' as const,
+        xanchor: 'center' as const,
+        yanchor: 'middle' as const,
+        showarrow: false,
+        captureevents: true,
+        font: { family: fontFamily, size: 14, color: axisTitleColor },
+      }] : []), ...labelPositions.map((label) => ({
+        name: `value:${label.key}`,
         text: safeText(label.text),
         xref: 'paper' as const,
         yref: 'paper' as const,
-        x: label.x,
-        y: label.y,
+        x: label.x + (labelOffsets[label.key]?.x ?? 0),
+        y: label.y + (labelOffsets[label.key]?.y ?? 0),
         xanchor: 'center' as const,
         yanchor: 'middle' as const,
         showarrow: false,
         editable: false,
-        captureevents: false,
-        font: { family: fontFamily, size: 12, color: valueLabelColor },
+        captureevents: true,
+        ...(label.background ? { bgcolor: label.background } : {}),
+        font: { family: fontFamily, size: 12, color: label.background ? contrastColor(label.background) : seriesStyles[label.name]?.labelColor ?? valueLabelColor },
       }))],
       dragmode: false as const,
       xaxis: {
@@ -1386,7 +1418,7 @@ function App() {
         fixedrange: true,
         title: {
           text: safeText(currentXLabel),
-          font: { color: axisTitleColor },
+          font: { color: xTitlePosition ? 'rgba(0,0,0,0)' : axisTitleColor },
         },
         showgrid: swapAxes,
         gridcolor: '#edf0ed',
@@ -1400,7 +1432,7 @@ function App() {
         visible: chartType !== 'pie',
         ...(swapAxes && chartType !== 'histogram' && chartType !== 'box' && columnTypes[xColumn] === 'text' ? { type: 'category' as const } : {}),
         fixedrange: true,
-        title: { text: safeText(currentYLabel), font: { color: axisTitleColor } },
+        title: { text: safeText(currentYLabel), font: { color: yTitlePosition ? 'rgba(0,0,0,0)' : axisTitleColor } },
         showgrid: !swapAxes,
         gridcolor: '#edf0ed',
         zeroline: false,
@@ -1410,7 +1442,12 @@ function App() {
         ...(!swapAxes ? limits : {}),
       },
       showlegend: showLegend,
-      legend: { orientation: 'h' as const, y: -0.22, x: 0 },
+      legend: {
+        orientation: 'h' as const,
+        ...(legendPosition ? { ...canvasToPaper(legendPosition, chartBounds), xanchor: 'left' as const, yanchor: 'top' as const } : { y: -0.22, x: 0 }),
+        itemclick: false as const,
+        itemdoubleclick: false as const,
+      },
       margin: { t: titleMargin, r: 28, b: 76, l: 58 },
       barmode: 'group' as const,
       bargap: (10 - barThickness) * 0.08,
@@ -1430,7 +1467,7 @@ function App() {
           layer: 'above' as const,
         })),
     }
-  }, [fontFamily, textBoxes, titleAnnotations, chartBounds, labelPositions, valueLabelColor, axisTitleColor, axisTickColor, backgroundColor, currentXLabel, currentYLabel, yLimits, yTickValues, yTickLabels, showLegend, barThickness, images, plotSize, titleMargin, chartHeight, swapAxes, chartType, columnTypes, xColumn])
+  }, [fontFamily, textBoxes, titleAnnotations, chartBounds, labelPositions, labelOffsets, legendPosition, xTitlePosition, yTitlePosition, valueLabelColor, seriesStyles, axisTitleColor, axisTickColor, backgroundColor, currentXLabel, currentYLabel, yLimits, yTickValues, yTickLabels, showLegend, barThickness, images, plotSize, titleMargin, chartHeight, swapAxes, chartType, columnTypes, xColumn])
 
   // Nya dataarrayer låter Plotly räkna om axlarna vid layoutändringar.
   const displayData = useMemo(() => {
@@ -1477,7 +1514,8 @@ function App() {
       setGuideOrigin((current) => current.left === origin.left && current.top === origin.top ? current : origin)
       graph.querySelectorAll('.annotation[data-index]').forEach((annotation) => {
         const index = Number(annotation.getAttribute('data-index'))
-        annotation.classList.toggle('value-label-annotation', index >= textBoxCountRef.current + 2)
+        const isValueLabel = (graph as HTMLElement & { layout?: { annotations?: { name?: string }[] } }).layout?.annotations?.[index]?.name?.startsWith('value:') ?? false
+        annotation.classList.toggle('value-label-annotation', isValueLabel)
         annotation.classList.toggle('title-annotation', index >= textBoxCountRef.current && index < textBoxCountRef.current + 2)
       })
       const rects = Array.from(graph.querySelectorAll('.imagelayer image'), (element) => {
@@ -1624,8 +1662,6 @@ function App() {
   }
 
   const selectLayoutObject = (id: string, additive: boolean, clientX: number, clientY: number) => {
-    const card = chartCardRef.current?.getBoundingClientRect()
-    if (!card) return
     const clicked = expandTextSelection([id], textGroups)
     const selection = additive
       ? clicked.every((item) => selectedTexts.includes(item))
@@ -1636,19 +1672,113 @@ function App() {
     setSelectedImage(selection.length === 1 && selection[0].startsWith('image:') ? selection[0].slice(6) : null)
     setSeriesPopup(null)
     setTitlePopup(null)
-    setElementPopup(selection.length ? {
-      id,
-      x: Math.max(8, Math.min(clientX - card.left + 12, card.width - 244)),
-      y: Math.max(8, Math.min(clientY - card.top + 12, card.height - 180)),
-    } : null)
+    setElementPopup(selection.length ? { id, x: clientX, top: clientY, bottom: clientY } : null)
+  }
+
+  const annotationName = (annotation: Element | null): string => {
+    if (!annotation) return ''
+    const graph = chartRef.current as (HTMLElement & { layout?: { annotations?: { name?: string }[] } }) | null
+    return graph?.layout?.annotations?.[Number(annotation.getAttribute('data-index'))]?.name ?? ''
+  }
+
+  // Axeltitlar, teckenförklaring och värdeetiketter flyttas var för sig utan markering eller gruppering.
+  const startElementDrag = (event: ReactPointerEvent<HTMLDivElement>, target: Element) => {
+    const graph = chartRef.current
+    if (!graph) return
+    const annotation = target.closest('.annotation[data-index]')
+    const name = annotationName(annotation)
+    const legend = target.closest('.legend')
+    const nativeTitle = target.closest('.xtitle, .ytitle')
+    const axis = name === 'xtitle' || nativeTitle?.classList.contains('xtitle') ? 'x'
+      : name === 'ytitle' || nativeTitle?.classList.contains('ytitle') ? 'y' : null
+    const labelKey = name.startsWith('value:') ? name.slice(6) : ''
+    const element = annotation ?? legend?.querySelector('.bg') ?? nativeTitle
+    if (!element || !(legend || axis || labelKey)) return
+    const canvas = graph.getBoundingClientRect()
+    const rect = element.getBoundingClientRect()
+    if (!canvas.width || !canvas.height) return
+    // Förhindrar att Plotly reagerar på musnedtryckningen och att text markeras.
+    event.preventDefault()
+    event.stopPropagation()
+    setSeriesPopup(null)
+    setTitlePopup(null)
+    setElementPopup(null)
+    const card = event.currentTarget
+    const pointerId = event.pointerId
+    const startX = event.clientX
+    const startY = event.clientY
+    const offset = labelOffsets[labelKey] ?? { x: 0, y: 0 }
+    const initialPosition = legend ? legendPosition : axis === 'x' ? xTitlePosition : yTitlePosition
+    const restore = () => {
+      if (legend) setLegendPosition(initialPosition)
+      else if (axis === 'x') setXTitlePosition(initialPosition)
+      else if (axis === 'y') setYTitlePosition(initialPosition)
+      else setLabelOffsets((current) => ({ ...current, [labelKey]: offset }))
+    }
+    const moveBy = (dx: number, dy: number) => {
+      const x = Math.max(canvas.left - rect.left, Math.min(dx, canvas.right - rect.right))
+      const y = Math.max(canvas.top - rect.top, Math.min(dy, canvas.bottom - rect.bottom))
+      if (labelKey) {
+        setLabelOffsets((current) => ({ ...current, [labelKey]: { x: offset.x + x / chartBounds.plotWidth, y: offset.y - y / chartBounds.plotHeight } }))
+        return
+      }
+      const anchorX = legend ? 0 : rect.width / 2
+      const anchorY = legend ? 0 : rect.height / 2
+      const position = { x: (rect.left - canvas.left + anchorX + x) / canvas.width, y: (rect.top - canvas.top + anchorY + y) / canvas.height }
+      if (legend) setLegendPosition(position)
+      else if (axis === 'x') setXTitlePosition(position)
+      else setYTitlePosition(position)
+    }
+    textDragCleanup.current?.()
+    let moved = false
+    const move = (pointer: PointerEvent) => {
+      if (pointer.pointerId !== pointerId) return
+      const dx = pointer.clientX - startX
+      const dy = pointer.clientY - startY
+      if (!moved && Math.hypot(dx, dy) < 3) return
+      if (!moved) {
+        moved = true
+        card.setPointerCapture(pointerId)
+      }
+      moveBy(dx, dy)
+    }
+    const cleanup = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', finish)
+      window.removeEventListener('pointercancel', finish)
+      textDragCleanup.current = null
+    }
+    const finish = (pointer: PointerEvent) => {
+      if (pointer.pointerId !== pointerId) return
+      cleanup()
+      if (!moved) return
+      if (pointer.type === 'pointercancel') restore()
+      if (card.hasPointerCapture(pointerId)) card.releasePointerCapture(pointerId)
+      suppressChartClick.current = true
+      window.setTimeout(() => { suppressChartClick.current = false }, 0)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', finish)
+    window.addEventListener('pointercancel', finish)
+    textDragCleanup.current = cleanup
+  }
+
+  const hasMovedElements = Boolean(legendPosition || xTitlePosition || yTitlePosition || Object.keys(labelOffsets).length)
+  const resetElementPositions = () => {
+    setLegendPosition(null)
+    setXTitlePosition(null)
+    setYTitlePosition(null)
+    setLabelOffsets({})
   }
 
   const startTextDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || !(event.target instanceof Element) || popupRef.current?.contains(event.target)) return
     const annotation = event.target.closest('.annotation[data-index]')
-    if (!annotation) return
-    const id = textElementId(Number(annotation.getAttribute('data-index')))
-    if (!id) return
+    const id = annotation ? textElementId(Number(annotation.getAttribute('data-index'))) : ''
+    if (!id) {
+      startElementDrag(event, event.target)
+      return
+    }
     if (event.ctrlKey || event.metaKey) return
     if (id.startsWith('box:')) {
       setSeriesPopup(null)
@@ -1769,24 +1899,11 @@ function App() {
 
   const activeSeries = plotData.find((trace) => trace.name === selectedSeries)?.name ?? plotData[0]?.name
 
-  const setLabelsForAll = (enabled: boolean, name: string) => {
-    if (enabled) {
-      setSharedLabelOptions(resolveLabelOptions(seriesStyles[name], showValueLabels))
-    } else {
-      setSeriesStyles((current) => {
-        const next = { ...current }
-        for (const trace of plotData) next[trace.name] = { ...next[trace.name], ...sharedLabelOptions }
-        return next
-      })
-    }
-    setApplyAllLabels(enabled)
-  }
-
   const renderSeriesControls = (name: string, compact = false) => {
     const trace = plotData.find((item) => item.name === name)
     if (!trace) return null
-    const style = applyAllLabels ? { ...seriesStyles[name], ...sharedLabelOptions } : seriesStyles[name]
-    return <SeriesControls name={name} chartType={chartType} color={trace.marker.color} style={style} defaultDash={lineDash} defaultWidth={lineWidth} defaultShowLabels={showValueLabels} compact={compact} applyToAll={applyAllLabels} onApplyToAllChange={(enabled) => setLabelsForAll(enabled, name)} onChange={(update) => updateSeriesStyle(name, update)} />
+    const defaultLabelOptions = { ...sharedLabelOptions, showLabels: showValueLabels }
+    return <SeriesControls name={name} chartType={chartType} color={trace.marker.color} style={seriesStyles[name]} defaultDash={lineDash} defaultWidth={lineWidth} defaultLabelOptions={defaultLabelOptions} defaultLabelColor={valueLabelColor} compact={compact} onChange={(update) => updateSeriesStyle(name, update)} />
   }
 
   const renderTitleStyleControls = (kind: TitleKind) => kind === 'title'
@@ -1864,10 +1981,11 @@ function App() {
     setPaletteName('blue')
     setUniformSeriesColor(null)
     setShowValueLabels(labels)
-    setApplyAllLabels(true)
+    setAutomaticLabels(true)
     setSharedLabelOptions({ showLabels: labels, labelFormat: 'number', decimals: 1 })
     setSeriesStyles((current) => Object.fromEntries(Object.entries(current).map(([name, style]) => [name, { ...style, color: undefined, showLabels: undefined }])))
     setLineMarkerMode('automatic')
+    resetElementPositions()
   }
 
   const exportChart = async () => {
@@ -1965,7 +2083,7 @@ function App() {
   const saveLayoutTemplate = () => {
     try {
       const config = captureChartConfiguration()
-      const labelOptions = resolveLabelOptions(activeSeries ? config.seriesStyles[activeSeries] : undefined, config.showValueLabels, config.applyAllLabels ? config.sharedLabelOptions : null)
+      const labelOptions = resolveLabelOptions(activeSeries ? config.seriesStyles[activeSeries] : undefined, config.showValueLabels, config.sharedLabelOptions)
       const template = createLayoutTemplate({ ...config, labelOptions })
       const url = URL.createObjectURL(new Blob([JSON.stringify(template, null, 2)], { type: 'application/json' }))
       const link = document.createElement('a')
@@ -2026,7 +2144,7 @@ function App() {
         textBoxes: importedTextBoxes,
         textGroups: layout.textGroups.map((group) => group.map((id) => ids.get(id) ?? id)),
         showValueLabels: layout.labelOptions.showLabels,
-        applyAllLabels: true,
+        automaticLabels: false,
         sharedLabelOptions: layout.labelOptions,
         seriesStyles: {},
       })
@@ -2136,29 +2254,8 @@ function App() {
                   <span>din-analys · diagram</span>
                   <button aria-label="Diagraminställningar"><Settings2 size={15} /></button>
                 </div>
-                <div className="preview-chart">
-                  <div className="preview-heading">
-                    <div><div className="preview-title">Arbetstrivsel över tid</div><div className="preview-subtitle">Genomsnitt per år, skala 0–100</div></div>
-                    <div className="brand preview-logo" aria-label="DataAnalyzer"><span className="brand-mark"><BarChart3 size={15} strokeWidth={2.2} /></span><span>data<span className="brand-light">analyzer</span></span></div>
-                  </div>
-                  <svg viewBox="0 0 500 230" role="img" aria-label="Exempel på linjediagram med resultat som ökar över tid">
-                    <line x1="42" y1="35" x2="42" y2="188" className="chart-axis" />
-                    <line x1="42" y1="188" x2="470" y2="188" className="chart-axis" />
-                    <line x1="42" y1="150" x2="470" y2="150" className="chart-grid" />
-                    <line x1="42" y1="110" x2="470" y2="110" className="chart-grid" />
-                    <line x1="42" y1="70" x2="470" y2="70" className="chart-grid" />
-                    <text x="12" y="153">60</text><text x="12" y="113">70</text><text x="12" y="73">80</text>
-                    <polyline points="68,130 163,110 258,94 353,78 448,54" className="chart-line chart-line-a" />
-                    <polyline points="68,146 163,134 258,118 353,102 448,86" className="chart-line chart-line-b" />
-                    <g className="chart-points-a"><circle cx="68" cy="130" r="4" /><circle cx="163" cy="110" r="4" /><circle cx="258" cy="94" r="4" /><circle cx="353" cy="78" r="4" /><circle cx="448" cy="54" r="4" /></g>
-                    <g className="chart-points-b"><circle cx="68" cy="146" r="4" /><circle cx="163" cy="134" r="4" /><circle cx="258" cy="118" r="4" /><circle cx="353" cy="102" r="4" /><circle cx="448" cy="86" r="4" /></g>
-                    <g className="preview-labels preview-labels-a" textAnchor="middle"><text x="68" y="120">65</text><text x="163" y="100">70</text><text x="258" y="84">74</text><text x="353" y="68">78</text><text x="448" y="44">84</text></g>
-                    <g className="preview-labels preview-labels-b" textAnchor="middle"><text x="68" y="162">61</text><text x="163" y="150">64</text><text x="258" y="134">68</text><text x="353" y="118">72</text><text x="448" y="102">76</text></g>
-                    <text x="58" y="209">2020</text><text x="153" y="209">2021</text><text x="248" y="209">2022</text><text x="343" y="209">2023</text><text x="438" y="209">2024</text>
-                  </svg>
-                  <div className="chart-legend"><span><i className="legend-a" /> Kvinnor</span><span><i className="legend-b" /> Män</span></div>
-                </div>
-                <div className="floating-file"><span className="file-icon"><FileSpreadsheet size={16} /></span><span><b>resultat.xlsx</b><small>500 rader · 6 kolumner</small></span><Check size={15} /></div>
+                <HeroCarousel />
+                <div className="floating-file"><span className="file-icon"><FileSpreadsheet size={16} /></span><span><b>resultat.xlsx</b><small>500 rader · 8 kolumner</small></span><Check size={15} /></div>
               </div>
               <div className="hero-orbit orbit-one" /><div className="hero-orbit orbit-two" />
             </div>
@@ -2287,19 +2384,24 @@ function App() {
                               const option = chartOptions.find((item) => item.value === value)
                               if (!option) return null
                               const { label, icon: Icon } = option
+                              const isActive = value === 'scatterRegression'
+                                ? chartType === 'scatter' && showRegression
+                                : chartType === value && (value !== 'scatter' || !showRegression)
                               const unavailableReason = chartUnavailableReason(value)
-                              const warning = value === 'scatter' && !continuousX ? 'Punktdiagram passar bäst med tal eller datum på x-axeln.' : ''
+                              const warning = (value === 'scatter' || value === 'scatterRegression') && !continuousX ? 'Punktdiagram passar bäst med tal eller datum på x-axeln.' : ''
                               const description = value === 'bar'
                                 ? 'Jämför kategorier eller grupper.'
                                 : value === 'line'
                                   ? 'Visa utveckling längs en ordnad x-axel.'
+                                  : value === 'scatterRegression'
+                                    ? 'Visa samband mellan numeriska variabler med regressionslinje per grupp.'
                                   : value === 'scatter'
                                     ? warning || 'Visa samband mellan numeriska variabler.'
                                     : value === 'histogram'
                                       ? 'Visa hur ofta olika värden förekommer.'
                                       : 'Jämför spridning mellan grupper.'
-                              return <button key={value} className={chartType === value ? 'chart-type active' : 'chart-type'} aria-pressed={chartType === value} onClick={() => selectChartType(value)} disabled={Boolean(unavailableReason)} title={unavailableReason || description}>
-                                <Icon size={value === 'scatter' ? 12 : 17} fill={value === 'scatter' ? 'currentColor' : 'none'} />
+                              return <button key={value} className={isActive ? 'chart-type active' : 'chart-type'} aria-pressed={isActive} onClick={() => selectChartType(value)} disabled={Boolean(unavailableReason)} title={unavailableReason || description}>
+                                <Icon size={value === 'scatter' || value === 'scatterRegression' ? 12 : 17} fill={value === 'scatter' || value === 'scatterRegression' ? 'currentColor' : 'none'} />
                                 <span>{label}</span>
                                 {recommendedCharts.has(value) && !unavailableReason && <small className="chart-recommendation">Rekommenderas</small>}
                                 {unavailableReason && <small className="chart-unavailable">{unavailableReason}</small>}
@@ -2312,7 +2414,7 @@ function App() {
                       <p className="field-help chart-type-help">
                         {chartType === 'line' && 'Bra för att visa hur något förändras över tid eller mellan ordnade värden.'}
                         {chartType === 'bar' && 'Bra för att jämföra olika grupper eller kategorier.'}
-                        {chartType === 'scatter' && 'Visar hur två numeriska variabler hänger ihop.'}
+                        {chartType === 'scatter' && (showRegression ? 'Visar samband mellan två numeriska variabler med regressionslinje per grupp.' : 'Visar hur två numeriska variabler hänger ihop.')}
                         {chartType === 'histogram' && 'Visar hur ofta olika värden förekommer.'}
                         {chartType === 'box' && 'Visar spridningen och mittenvärdet i dina data.'}
                         {chartType === 'stack' && 'Visar hur gruppernas värden tillsammans utvecklas över tid.'}
@@ -2353,8 +2455,11 @@ function App() {
                 {activeTab === 'chart' ? (
                 <div className={`chart-editor${appearanceSidebarCollapsed ? ' appearance-collapsed' : ''}`}>
                     <div className="chart-preview">
-                    <div className="chart-preview-toolbar"><button type="button" className="button button-outline button-small" onClick={applyAutomaticLayout} disabled={!plotData.length || chartBounds.height <= 1}><Sparkles size={14} /> Automatisk layout</button></div>
-                    <div ref={chartCardRef} className={titleMargin > 84 ? 'chart-card chart-card-large-title' : 'chart-card'} style={{ backgroundColor, minHeight: chartHeight + 10 }} onPointerDownCapture={startTextDrag} onClickCapture={(event) => {
+                    <div className="chart-preview-toolbar">
+                      {hasMovedElements && <button type="button" className="button button-outline button-small" onClick={resetElementPositions}><RotateCcw size={14} /> Återställ flyttade element</button>}
+                      <button type="button" className="button button-outline button-small" onClick={applyAutomaticLayout} disabled={!plotData.length || chartBounds.height <= 1}><Sparkles size={14} /> Automatisk layout</button>
+                    </div>
+                    <div ref={chartCardRef} data-moved-x-title={xTitlePosition ? '' : undefined} data-moved-y-title={yTitlePosition ? '' : undefined} className={titleMargin > 84 ? 'chart-card chart-card-large-title' : 'chart-card'} style={{ backgroundColor, minHeight: chartHeight + 10 }} onPointerDownCapture={startTextDrag} onClickCapture={(event) => {
                       if (suppressChartClick.current) {
                         suppressChartClick.current = false
                         event.stopPropagation()
@@ -2405,6 +2510,13 @@ function App() {
                         return
                       }
                       lastChartClick.current = { x: event.clientX, y: event.clientY }
+                      const name = annotationName(annotation)
+                      if (name === 'xtitle') focusOverviewField('chart-x-input')
+                      if (name === 'ytitle') focusOverviewField('chart-y-input')
+                      if (name.startsWith('value:')) {
+                        const series = plotData.find((item) => name.startsWith(`value:${item.name}|`))
+                        if (series && chartType !== 'pie') selectSeriesFromChart(series.name, event.clientX, event.clientY)
+                      }
                       const trace = target.closest('.scatterlayer .trace')
                       const selectedTrace = trace && plotData.find((item) => trace.classList.contains(`trace${item.uid}`))
                       if (selectedTrace) selectSeriesFromChart(selectedTrace.name, event.clientX, event.clientY)
@@ -2462,14 +2574,14 @@ function App() {
                         setEditingText(null)
                       }} onKeyDown={(event) => { if (event.key === 'Escape') { setEditingText(null) } else if (event.key === 'Enter' && (editingText.kind !== 'box' || !event.shiftKey)) { event.preventDefault(); event.currentTarget.blur() } }} />}
                       {seriesPopup && plotData.some((trace) => trace.name === seriesPopup.name) && (
-                        <section ref={popupRef} className="series-popover" role="dialog" aria-label={`Ändra gruppen ${seriesPopup.name}`} style={{ left: seriesPopup.x, top: seriesPopup.y }}>
+                        <FloatingPopover popupRef={popupRef} anchor={seriesPopup} className="series-popover" role="dialog" aria-label={`Ändra gruppen ${seriesPopup.name}`}>
                           <div className="series-popover-heading"><strong>{seriesPopup.name}</strong><button className="icon-button" onClick={() => setSeriesPopup(null)} aria-label="Stäng grupprutan"><X size={15} /></button></div>
                           {renderSeriesControls(seriesPopup.name, true)}
                           <button className="popover-more" onClick={() => { setSelectedSeries(seriesPopup.name); setAppearanceTab('groups'); setSeriesPopup(null); appearanceRef.current?.scrollTo({ top: 0 }) }}>Fler gruppinställningar</button>
-                        </section>
+                        </FloatingPopover>
                       )}
                       {plotData.length > 0 && titlePopup && !multiSelectModifier && (
-                        <section ref={popupRef} className="series-popover" role="dialog" aria-label={titlePopup.kind === 'title' ? 'Ändra rubrik' : 'Ändra underrubrik'} style={{ left: titlePopup.x, [titlePopup.edge]: titlePopup.offset, maxHeight: titlePopup.maxHeight }}>
+                        <FloatingPopover popupRef={popupRef} anchor={titlePopup} className="series-popover" role="dialog" aria-label={titlePopup.kind === 'title' ? 'Ändra rubrik' : 'Ändra underrubrik'}>
                           <div className="series-popover-heading">
                             <strong>{titlePopup.kind === 'title' ? 'Rubrik' : 'Underrubrik'}</strong>
                             <div className="title-popover-actions">
@@ -2481,10 +2593,10 @@ function App() {
                           {renderTitleStyleControls(titlePopup.kind)}
                           <label className="check-label"><input type="checkbox" checked={snapEnabled} onChange={(event) => setSnapEnabled(event.target.checked)} /><span>Stödlinjer och snäppning</span></label>
                           <p className="field-help">Ctrl-klicka för att markera flera objekt.</p>
-                        </section>
+                        </FloatingPopover>
                       )}
                       {plotData.length > 0 && elementPopup && !multiSelectModifier && selectedTexts.length > 0 && (
-                        <section ref={popupRef} className="series-popover" role="dialog" aria-label="Placera objekt" style={{ left: elementPopup.x, top: elementPopup.y }}>
+                        <FloatingPopover popupRef={popupRef} anchor={elementPopup} className="series-popover" role="dialog" aria-label="Placera objekt">
                           <div className="series-popover-heading">
                             <strong>{selectedTexts.length > 1 ? `${selectedTexts.length} objekt markerade` : elementPopup.id.startsWith('image:') ? 'Bild' : 'Textruta'}</strong>
                             <div className="title-popover-actions">
@@ -2505,7 +2617,7 @@ function App() {
                           ))}
                           <label className="check-label"><input type="checkbox" checked={snapEnabled} onChange={(event) => setSnapEnabled(event.target.checked)} /><span>Stödlinjer och snäppning</span></label>
                           <p className="field-help">Ctrl-klicka för att markera flera objekt. Håll Alt nedtryckt för att flytta utan snäppning.</p>
-                        </section>
+                        </FloatingPopover>
                       )}
                     </div>
                     <div className="chart-tabs" aria-label="Figurflikar">
@@ -2594,9 +2706,31 @@ function App() {
                             <label className="field-label">Etikett för y-axel<input id="chart-y-input" value={currentYLabel} onChange={(event) => (swapAxes ? updateOriginalXLabel : updateOriginalYLabel)(event.target.value)} /></label>
                             <ColorField label="Färg på axelrubriker" hexLabel="HEX-kod för axelrubriker" value={axisTitleColor} onChange={setAxisTitleColor} />
                             <ColorField label="Färg på axelvärden" hexLabel="HEX-kod för axelvärden" value={axisTickColor} onChange={setAxisTickColor} />
-                            <ColorField label="Färg på värdeetiketter" hexLabel="HEX-kod för värdeetiketter" value={valueLabelColor} onChange={setValueLabelColor} />
+                            <details className="advanced-settings overview-section nested-settings" data-search-section="value-labels">
+                              <summary>Värdeetiketter <ChevronDown size={14} /></summary>
+                              <div className="overview-section-fields">
+                                {chartType !== 'box' && <label className="check-label"><input type="checkbox" checked={showValueLabels && !(automaticLabels && !shouldShowAutomaticLabels(chartType, plotData.length, chartRows.length))} onChange={(event) => { const checked = event.target.checked; setAutomaticLabels(false); setShowValueLabels(checked); setSharedLabelOptions((current) => ({ ...current, showLabels: checked })) }} /><span>Visa värdeetiketter</span></label>}
+                                <ColorField label="Färg på värdeetiketter" hexLabel="HEX-kod för värdeetiketter" value={valueLabelColor} onChange={setValueLabelColor} />
+                                {chartType !== 'box' && chartType !== 'pie' && <>
+                                  <label className="field-label">Format för värdeetiketter<select value={sharedLabelOptions.labelFormat} onChange={(event) => setSharedLabelOptions((current) => ({ ...current, labelFormat: event.target.value as LabelFormat }))}><option value="number">Tal</option><option value="percent">Procent (25 blir 25 %)</option><option value="fraction">Andel till procent (0,25 blir 25 %)</option></select></label>
+                                  <label className="field-label">Antal decimaler<select value={sharedLabelOptions.decimals} onChange={(event) => setSharedLabelOptions((current) => ({ ...current, decimals: Number(event.target.value) }))}>{[0, 1, 2, 3, 4].map((digits) => <option key={digits} value={digits}>{digits}</option>)}</select></label>
+                                  <p className="field-help">Formatet ändrar bara etiketten. Andelar beräknas inte automatiskt.</p>
+                                </>}
+                                {chartType === 'pie' && <p className="field-help">Cirkeldiagram visar alltid andelar i procent.</p>}
+                                {chartType === 'box' && <p className="field-help">Värdeetiketter är inte tillgängliga för boxplot.</p>}
+                              </div>
+                            </details>
                           </div>
                         </details>
+                        {chartType === 'line' && <details className="advanced-settings overview-section" data-search-section="line-style">
+                          <summary>Linjer och punkter <ChevronDown size={14} /></summary>
+                          <div className="overview-section-fields">
+                            <label className="field-label">Punkter på linjer<select value={lineMarkerMode} onChange={(event) => setLineMarkerMode(event.target.value as LineMarkerMode)}><option value="automatic">Automatiskt</option><option value="show">Visa alltid</option><option value="hide">Dölj alltid</option></select></label>
+                            <p className="field-help">Automatiskt: punkter visas vid högst 10 linjer och döljs när det finns fler.</p>
+                            <label className="field-label">Linjetyp för alla<select value={lineDash} onChange={(event) => setLineDash(event.target.value as LineDash)}><option value="solid">Heldragen</option><option value="dash">Streckad</option><option value="dot">Prickad</option></select></label>
+                            <label className="field-label">Linjetjocklek för alla: {lineWidth}<input type="range" min="1" max="10" step="0.5" value={lineWidth} onChange={(event) => setLineWidth(Number(event.target.value))} /></label>
+                          </div>
+                        </details>}
                         <details className="advanced-settings overview-section" data-search-section="axis-range">
                           <summary>{swapAxes ? 'X-axel' : 'Y-axel'} <ChevronDown size={14} /></summary>
                           <div className="overview-section-fields">
@@ -2617,7 +2751,7 @@ function App() {
                         <details className="advanced-settings overview-section" data-search-section="appearance">
                           <summary>Utseende <ChevronDown size={14} /></summary>
                           <div className="overview-section-fields">
-                            <label className="field-label">Färgtema<select value={paletteName} onChange={(event) => { setPaletteName(event.target.value); setSeriesStyles((current) => Object.fromEntries(Object.entries(current).map(([name, style]) => [name, { ...style, color: undefined }]))) }}><option value="ocean">Hav & salvia</option><option value="blue">Klar kontrast</option><option value="warm">Varma toner</option><option value="mono">Monokrom</option><option value="forest">Skog & mossa</option><option value="berry">Bär & blomma</option><option value="pastel">Mjuk pastell</option><option value="vivid">Tydliga färger</option></select></label>
+                            <label className="field-label">Färgtema<select value={paletteName} onChange={(event) => setPaletteName(event.target.value)}><option value="ocean">Hav & salvia</option><option value="blue">Klar kontrast</option><option value="warm">Varma toner</option><option value="mono">Monokrom</option><option value="forest">Skog & mossa</option><option value="berry">Bär & blomma</option><option value="pastel">Mjuk pastell</option><option value="vivid">Tydliga färger</option></select></label>
                             <label className="check-label"><input type="checkbox" checked={uniformSeriesColor !== null} onChange={(event) => setUniformSeriesColor(event.target.checked ? '#176b68' : null)} /><span>Samma färg för alla grupper</span></label>
                             {uniformSeriesColor !== null && <ColorField label="Gemensam gruppfärg" hexLabel="HEX-kod för gemensam gruppfärg" value={uniformSeriesColor} onChange={setUniformSeriesColor} />}
                             <label className="check-label"><input type="checkbox" checked={showLegend} onChange={(event) => setShowLegend(event.target.checked)} /><span>Visa teckenförklaring</span></label>
@@ -2632,41 +2766,13 @@ function App() {
                           </div>
                         </details>
                       </div>}
-                      {appearanceTab === 'groups' && <div className="settings-fields">
-                        {chartType !== 'pie' && <details className="advanced-settings overview-section" data-search-section="group-style" open>
-                          <summary>Vald grupp <ChevronDown size={14} /></summary>
-                          <div className="overview-section-fields">
-                        <p className="field-help">Välj en grupp eller klicka på den i figuren. Ändringen gäller hela gruppen.</p>
+                      {appearanceTab === 'groups' && <div className="settings-fields" data-search-section="group-style">
+                        {chartType !== 'pie' && <>
+                        <div className="field-section-title">Vald grupp</div>
+                        <p className="field-help">Välj en grupp eller klicka på den i figuren. Ändringar här åsidosätter standardinställningarna för den valda gruppen.</p>
                         {activeSeries
-                          ? <><label className="field-label">Grupp<select value={activeSeries} onChange={(event) => setSelectedSeries(event.target.value)}>{plotData.map((trace) => <option key={trace.uid} value={trace.name}>{trace.name}</option>)}</select></label>{renderSeriesControls(activeSeries)}</>
+                          ? <><label className="field-label">Grupp<select value={activeSeries} onChange={(event) => setSelectedSeries(event.target.value)}>{plotData.map((trace) => <option key={trace.uid} value={trace.name}>{trace.name}</option>)}</select></label>{renderSeriesControls(activeSeries)}{Object.keys(seriesStyles[activeSeries] ?? {}).length > 0 && <button type="button" className="button button-quiet button-small" onClick={() => setSeriesStyles((current) => ({ ...current, [activeSeries]: {} }))}>Återställ gruppens standardvärden</button>}</>
                           : <p className="field-help">Det finns inga grupper att anpassa.</p>}
-                          </div>
-                        </details>}
-                        {chartType !== 'pie' && <details className="advanced-settings overview-section" data-search-section="group-labels">
-                          <summary>Värdeetiketter för alla <ChevronDown size={14} /></summary>
-                          <div className="overview-section-fields">
-                        {chartType !== 'box' && <label className="check-label"><input type="checkbox" checked={plotData.length > 0 && (applyAllLabels ? sharedLabelOptions.showLabels : plotData.every((trace) => seriesStyles[trace.name]?.showLabels ?? showValueLabels))} onChange={(event) => { const checked = event.target.checked; setShowValueLabels(checked); if (applyAllLabels) setSharedLabelOptions((current) => ({ ...current, showLabels: checked })); setSeriesStyles((current) => Object.fromEntries(Object.entries(current).map(([name, style]) => [name, { ...style, showLabels: undefined }]))) }} /><span>Visa värdeetiketter för alla grupper</span></label>}
-                          </div>
-                        </details>}
-                        {chartType === 'scatter' && <details className="advanced-settings overview-section" data-search-section="regression">
-                          <summary>Regressionslinje <ChevronDown size={14} /></summary>
-                          <div className="overview-section-fields">
-                            <label className="check-label"><input type="checkbox" checked={showRegression} disabled={columnTypes[xColumn] !== 'number'} onChange={(event) => setShowRegression(event.target.checked)} /><span>Visa regressionslinje per grupp</span></label>
-                            <p className="field-help">Linjen beräknas för varje grupp utifrån de visade punkterna. Minst två punkter med olika numeriska x-värden krävs.</p>
-                            {columnTypes[xColumn] !== 'number' && <p className="field-help">Välj en numerisk x-variabel för att visa regressionslinjer.</p>}
-                            {showRegression && columnTypes[xColumn] === 'number' && plotData.some((trace) => !regressionLine(chartRows.filter((row) => !groupColumn || labelOf(row[groupColumn]) === trace.name), xColumn, valueColumn)) && <p className="field-help">Regressionslinje kan inte beräknas för grupper som saknar tillräcklig variation i x-värdena.</p>}
-                          </div>
-                        </details>}
-                        {chartType === 'line' && <>
-                        <details className="advanced-settings overview-section" data-search-section="line-style">
-                          <summary>Linjer för alla grupper <ChevronDown size={14} /></summary>
-                          <div className="overview-section-fields">
-                          <label className="field-label">Punkter på linjer<select value={lineMarkerMode} onChange={(event) => setLineMarkerMode(event.target.value as LineMarkerMode)}><option value="automatic">Automatiskt</option><option value="show">Visa alltid</option><option value="hide">Dölj alltid</option></select></label>
-                          <p className="field-help">Automatiskt: punkter visas vid högst 10 linjer och döljs när det finns fler.</p>
-                          <label className="field-label">Linjetyp för alla<select value={lineDash} onChange={(event) => { setLineDash(event.target.value as LineDash); setSeriesStyles((current) => Object.fromEntries(Object.entries(current).map(([name, style]) => [name, { ...style, dash: undefined }]))) }}><option value="solid">Heldragen</option><option value="dash">Streckad</option><option value="dot">Prickad</option></select></label>
-                          <label className="field-label">Linjetjocklek för alla: {lineWidth}<input type="range" min="1" max="10" step="0.5" value={lineWidth} onChange={(event) => { setLineWidth(Number(event.target.value)); setSeriesStyles((current) => Object.fromEntries(Object.entries(current).map(([name, style]) => [name, { ...style, width: undefined }]))) }} /></label>
-                          </div>
-                        </details>
                         </>}
                         {chartType === 'pie' && <p className="field-help">Cirkeldiagrammets färger ändras med färgtemat under Översikt.</p>}
                       </div>}

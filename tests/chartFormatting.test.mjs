@@ -71,10 +71,11 @@ test('gruppfärg åsidosätter gemensam färg men arv fungerar när gruppfärg s
   assert.equal(resolveSeriesColor(undefined, null, '#176b68'), '#176b68')
 })
 
-test('gemensamma etikettval ersätter gruppens val utan att ändra dem', () => {
+test('gruppens etikettinställningar åsidosätter globala standardvärden', () => {
   const group = { showLabels: false, labelFormat: 'number', decimals: 0, color: '#123456' }
   const shared = { showLabels: true, labelFormat: 'percent', decimals: 3 }
-  assert.deepEqual(resolveLabelOptions(group, false, shared), shared)
+  assert.deepEqual(resolveLabelOptions(group, false, shared), { showLabels: false, labelFormat: 'number', decimals: 0 })
+  assert.deepEqual(resolveLabelOptions({ showLabels: true }, false, shared), { showLabels: true, labelFormat: 'percent', decimals: 3 })
   assert.deepEqual(resolveLabelOptions(group, false), { showLabels: false, labelFormat: 'number', decimals: 0 })
   assert.deepEqual(resolveLabelOptions(undefined, true), { showLabels: true, labelFormat: 'number', decimals: 1 })
   assert.equal(group.color, '#123456')

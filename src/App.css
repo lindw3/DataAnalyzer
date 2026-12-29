@@ -458,6 +458,62 @@
   background: #d3a56e;
 }
 
+.legend-c {
+  background: #7d93b8;
+}
+
+.chart-legend i.legend-regression {
+  background: #b5524b;
+  border-radius: 1px;
+  height: 2px;
+  width: 12px;
+}
+
+.chart-regression {
+  stroke: #b5524b;
+  stroke-width: 2.5;
+}
+
+.stack-a {
+  fill: rgba(84, 135, 124, 0.75);
+}
+
+.stack-b {
+  fill: rgba(211, 165, 110, 0.75);
+}
+
+.stack-c {
+  fill: rgba(125, 147, 184, 0.75);
+}
+
+.preview-controls {
+  align-items: center;
+  color: #88948e;
+  display: flex;
+  font-size: 10px;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+.preview-controls button {
+  align-items: center;
+  background: #fff;
+  border: 1px solid #dfe7e0;
+  border-radius: 50%;
+  color: #285d52;
+  cursor: pointer;
+  display: inline-flex;
+  height: 24px;
+  justify-content: center;
+  padding: 0;
+  width: 24px;
+}
+
+.preview-controls button:hover {
+  background: #edf3ee;
+}
+
 .floating-stat,
 .floating-file {
   align-items: center;
@@ -2820,7 +2876,10 @@
     cursor: pointer;
   }
 
-  .chart-card .annotation:not(.value-label-annotation) {
+  .chart-card .annotation,
+  .chart-card .legend,
+  .chart-card .xtitle,
+  .chart-card .ytitle {
     cursor: move;
     touch-action: none;
   }
@@ -3006,11 +3065,23 @@
   z-index: 4;
 }
 
-.chart-card .gtitle,
-.chart-card .xtitle,
-.chart-card .ytitle {
+.chart-card .gtitle {
   cursor: pointer;
   pointer-events: all;
+}
+
+.chart-card .xtitle,
+.chart-card .ytitle,
+.chart-card .legend,
+.chart-card .legend .legendtoggle {
+  cursor: move !important;
+  pointer-events: all;
+  touch-action: none;
+}
+
+.chart-card[data-moved-x-title] .xtitle,
+.chart-card[data-moved-y-title] .ytitle {
+  pointer-events: none;
 }
 
 .chart-image-overlay {
@@ -3085,7 +3156,8 @@
 
 .value-label-annotation,
 .value-label-annotation * {
-  pointer-events: none !important;
+  cursor: move !important;
+  touch-action: none;
 }
 
 .crop-preview {
@@ -3112,12 +3184,15 @@
   border: 1px solid #dfe7e0;
   border-radius: 8px;
   box-shadow: 0 8px 24px rgba(32, 50, 46, 0.18);
-  max-height: calc(100% - 16px);
+  left: 8px;
+  max-height: calc(100vh - 16px);
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 12px;
-  position: absolute;
-  width: min(230px, calc(100% - 16px));
-  z-index: 5;
+  position: fixed;
+  top: 8px;
+  width: min(230px, calc(100vw - 16px));
+  z-index: 1000;
 }
 
 .series-popover-heading,

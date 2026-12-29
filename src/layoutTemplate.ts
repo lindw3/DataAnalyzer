@@ -25,6 +25,9 @@ export type LayoutSettings = {
   paletteName: string
   uniformSeriesColor: string | null
   showLegend: boolean
+  legendPosition: ChartPoint | null
+  xTitlePosition: ChartPoint | null
+  yTitlePosition: ChartPoint | null
   exportFormat: 'powerpoint' | 'a4' | 'a5' | 'custom'
   customExportWidth: number
   customExportHeight: number
@@ -41,10 +44,8 @@ export type LayoutSettings = {
   snapEnabled: boolean
 }
 
-type StoredLayoutSettings = Omit<LayoutSettings, 'titleCentered' | 'subtitleCentered' | 'uniformSeriesColor' | 'showLegend' | 'exportFormat' | 'customExportWidth' | 'customExportHeight' | 'lineMarkerMode' | 'showRegression'> & Partial<Pick<LayoutSettings, 'titleCentered' | 'subtitleCentered' | 'uniformSeriesColor' | 'showLegend' | 'exportFormat' | 'customExportWidth' | 'customExportHeight' | 'lineMarkerMode' | 'showRegression'>> & {
-  titleCentered?: boolean
-  subtitleCentered?: boolean
-}
+type OptionalSettings = 'titleCentered' | 'subtitleCentered' | 'uniformSeriesColor' | 'showLegend' | 'legendPosition' | 'xTitlePosition' | 'yTitlePosition' | 'exportFormat' | 'customExportWidth' | 'customExportHeight' | 'lineMarkerMode' | 'showRegression'
+type StoredLayoutSettings = Omit<LayoutSettings, OptionalSettings> & Partial<Pick<LayoutSettings, OptionalSettings>>
 
 export const createLayoutTemplate = (layout: LayoutSettings) => ({
   format: 'dataanalyzer-layout',
@@ -70,6 +71,9 @@ export const createLayoutTemplate = (layout: LayoutSettings) => ({
     paletteName: layout.paletteName,
     uniformSeriesColor: layout.uniformSeriesColor,
     showLegend: layout.showLegend,
+    legendPosition: layout.legendPosition && { x: layout.legendPosition.x, y: layout.legendPosition.y },
+    xTitlePosition: layout.xTitlePosition && { x: layout.xTitlePosition.x, y: layout.xTitlePosition.y },
+    yTitlePosition: layout.yTitlePosition && { x: layout.yTitlePosition.x, y: layout.yTitlePosition.y },
     exportFormat: layout.exportFormat,
     customExportWidth: layout.customExportWidth,
     customExportHeight: layout.customExportHeight,
@@ -131,6 +135,7 @@ const isLayoutSettings = (value: unknown): value is StoredLayoutSettings => {
     || (value.subtitleCentered !== undefined && typeof value.subtitleCentered !== 'boolean')
     || (value.uniformSeriesColor !== undefined && value.uniformSeriesColor !== null && !isColor(value.uniformSeriesColor))
     || (value.showLegend !== undefined && typeof value.showLegend !== 'boolean')
+    || [value.legendPosition, value.xTitlePosition, value.yTitlePosition].some((point) => point !== undefined && !isPoint(point))
     || (value.exportFormat !== undefined && (typeof value.exportFormat !== 'string' || !['powerpoint', 'a4', 'a5', 'custom'].includes(value.exportFormat)))
     || (value.customExportWidth !== undefined && (!isNumber(value.customExportWidth) || !Number.isInteger(value.customExportWidth) || value.customExportWidth < 300 || value.customExportWidth > 5000))
     || (value.customExportHeight !== undefined && (!isNumber(value.customExportHeight) || !Number.isInteger(value.customExportHeight) || value.customExportHeight < 300 || value.customExportHeight > 5000))
@@ -177,6 +182,9 @@ export const parseLayoutTemplate = (text: string): LayoutSettings => {
     subtitleCentered: value.layout.subtitleCentered ?? false,
     uniformSeriesColor: value.layout.uniformSeriesColor ?? null,
     showLegend: value.layout.showLegend ?? true,
+    legendPosition: value.layout.legendPosition ?? null,
+    xTitlePosition: value.layout.xTitlePosition ?? null,
+    yTitlePosition: value.layout.yTitlePosition ?? null,
     exportFormat: value.layout.exportFormat ?? 'powerpoint',
     customExportWidth: value.layout.customExportWidth ?? 1600,
     customExportHeight: value.layout.customExportHeight ?? 900,

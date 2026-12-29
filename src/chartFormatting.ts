@@ -28,11 +28,11 @@ export const resolveLabelOptions = (
   style: Partial<LabelOptions> | undefined,
   defaultShowLabels: boolean,
   shared: LabelOptions | null = null,
-): LabelOptions => shared ?? {
-  showLabels: style?.showLabels ?? defaultShowLabels,
-  labelFormat: style?.labelFormat ?? 'number',
-  decimals: style?.decimals ?? 1,
-}
+): LabelOptions => ({
+  showLabels: style?.showLabels ?? shared?.showLabels ?? defaultShowLabels,
+  labelFormat: style?.labelFormat ?? shared?.labelFormat ?? 'number',
+  decimals: style?.decimals ?? shared?.decimals ?? 1,
+})
 
 export const formatValueLabel = (value: number, format: LabelFormat, decimals: number): string => {
   const displayedValue = format === 'fraction' ? value * 100 : value

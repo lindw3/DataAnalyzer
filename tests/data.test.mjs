@@ -26,6 +26,14 @@ test('exempeldatan innehåller 100 personer över fem år och går att gruppera'
   assert.ok(grouped.every((row) => row.Arbetstrivsel === 50))
 })
 
+test('exempeldatan har olika stora avdelningar och summerbara timmar för cirkel- och ytdiagram', () => {
+  assert.equal(inferColumnTypes(demoDataset).Utbildningstimmar, 'number')
+  assert.ok(demoDataset.rows.every((row) => row.Utbildningstimmar >= 0))
+  const sizes = aggregateRows(demoDataset.rows, 'Avdelning', 'Utbildningstimmar', '', 'count').map((row) => row.Utbildningstimmar)
+  assert.equal(sizes.length, 5)
+  assert.equal(new Set(sizes).size, 5)
+})
+
 test('stressvärden ligger mellan 0 och 100 och har en måttlig negativ korrelation med arbetstrivsel', () => {
   const stress = demoDataset.rows.map((row) => row.Stress)
   const satisfaction = demoDataset.rows.map((row) => row.Arbetstrivsel)

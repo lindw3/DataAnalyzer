@@ -1,6 +1,21 @@
 import { dodgeLabels, preferOuterLineLabels, type LabelCandidate, type LineLabelCandidate, type Point, type Rectangle } from './chartLabels'
 
-export type PlacedLabel = { text: string; x: number; y: number }
+export type PlacedLabel = { key: string; name: string; text: string; x: number; y: number; background?: string }
+
+type PlotlyElement = Element & {
+  __data__?: Array<{ trace?: { name?: string; x?: ArrayLike<unknown>; y?: ArrayLike<unknown> } }> & { i?: number; p?: unknown; label?: unknown }
+}
+
+const describeLabel = (text: SVGTextElement) => {
+  const trace = (text.closest('.trace') as PlotlyElement | null)?.__data__?.[0]?.trace
+  const point = (text.closest('.point, .textpoint, .slice') as PlotlyElement | null)?.__data__
+  const series = trace?.name ?? ''
+  const index = point?.i
+  const position = typeof index === 'number' && trace?.x && trace.y
+    ? [trace.x[index], trace.y[index]]
+    : [point?.label ?? point?.p ?? text.textContent]
+  return { name: series, key: [series, ...position].map(String).join('|') }
+}
 
 export function measureChartLabels(graph: HTMLElement, fontFamily: string): PlacedLabel[] {
   const plot = graph.querySelector('.nsewdrag')
@@ -14,14 +29,14 @@ export function measureChartLabels(graph: HTMLElement, fontFamily: string): Plac
   const context = canvas.getContext('2d')
   if (!context) throw new Error('Värdeetiketterna kunde inte placeras.')
   context.font = `12px "${fontFamily}"`
-  const labels: LabelCandidate[] = []
-  const addLabel = (text: SVGTextElement): LabelCandidate | null => {
+  const labels: Array<LabelCandidate & ReturnType<typeof describeLabel>> = []
+  const addLabel = (text: SVGTextElement) => {
     const value = text.textContent ?? ''
     if (!value) return null
     const rect = localRect(text.getBoundingClientRect())
     if (rect.x + rect.width < -16 || rect.x > bounds.width + 16 || rect.y + rect.height < -16 || rect.y > bounds.height + 16) return null
     const width = context.measureText(value).width + 4
-    return { text: value, x: rect.x + rect.width / 2 - width / 2, y: rect.y + rect.height / 2 - 7, width, height: 14 }
+    return { ...describeLabel(text), text: value, x: rect.x + rect.width / 2 - width / 2, y: rect.y + rect.height / 2 - 7, width, height: 14 }
   }
   graph.querySelectorAll<SVGTextElement>('.barlayer .point text').forEach((text) => {
     const label = addLabel(text)
@@ -32,7 +47,7 @@ export function measureChartLabels(graph: HTMLElement, fontFamily: string): Plac
     const rect = localRect(point.getBoundingClientRect())
     return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
   }))
-  const lineLabels: LineLabelCandidate[] = []
+  const lineLabels: Array<LineLabelCandidate & ReturnType<typeof describeLabel>> = []
   graph.querySelectorAll('.scatterlayer .trace').forEach((trace) => {
     const series = lineTraces.indexOf(trace)
     trace.querySelectorAll<SVGTextElement>('.textpoint text').forEach((text, index) => {
@@ -45,7 +60,19 @@ export function measureChartLabels(graph: HTMLElement, fontFamily: string): Plac
     })
   })
   labels.push(...preferOuterLineLabels(lineLabels, linePoints))
-  if (!labels.length) return []
+  const toPaper = (label: LabelCandidate & { key?: string; series?: string | number }) => ({
+    x: (label.x + label.width / 2) / bounds.width,
+    y: 1 - (label.y + label.height / 2) / bounds.height,
+  })
+  // Cirkeldiagrammets andelar behåller Plotlys placering och får sektorns färg som bakgrund.
+  const sliceLabels = Array.from(graph.querySelectorAll<SVGTextElement>('.pielayer .slicetext text'), (text) => {
+    const label = addLabel(text)
+    if (!label) return null
+    const surface = text.closest('.slice')?.querySelector('path.surface')
+    const background = surface ? getComputedStyle(surface).fill : '#ffffff'
+    return { ...describeLabel(text), text: label.text, background, ...toPaper(label) }
+  }).filter((label) => label !== null)
+  if (!labels.length) return sliceLabels
   const obstacles: Rectangle[] = []
   graph.querySelectorAll<SVGGraphicsElement>('.barlayer .point path, .scatterlayer .points path.point').forEach((path) => {
     const rect = localRect(path.getBoundingClientRect())
@@ -69,10 +96,6 @@ export function measureChartLabels(graph: HTMLElement, fontFamily: string): Plac
       }
     }
   })
-  return dodgeLabels(labels, obstacles, { x: 0, y: 0, width: bounds.width, height: bounds.height })
-    .map((label) => ({
-      text: label.text,
-      x: (label.x + label.width / 2) / bounds.width,
-      y: 1 - (label.y + label.height / 2) / bounds.height,
-    }))
+  return [...dodgeLabels(labels, obstacles, { x: 0, y: 0, width: bounds.width, height: bounds.height })
+    .map((label) => ({ key: label.key, name: label.name, text: label.text, ...toPaper(label) })), ...sliceLabels]
 }

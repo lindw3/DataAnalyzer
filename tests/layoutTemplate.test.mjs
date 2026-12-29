@@ -9,6 +9,7 @@ const layout = () => ({
   valueLabelColor: '#778899', axisTitleColor: '#123456', axisTickColor: '#654321',
   labelOptions: { showLabels: true, labelFormat: 'percent', decimals: 2 },
   paletteName: 'ocean', uniformSeriesColor: '#176b68', showLegend: false,
+  legendPosition: { x: 0.6, y: 0.05 }, xTitlePosition: null, yTitlePosition: { x: 0.02, y: 0.4 },
   exportFormat: 'custom', customExportWidth: 1600, customExportHeight: 900,
   fontFamily: 'Arial', lineDash: 'dash', lineMarkerMode: 'automatic', showRegression: true, lineWidth: 2.5, barThickness: 7,
   backgroundColor: '#ffffff',
@@ -25,6 +26,9 @@ test('äldre mallar utan centreringsinställningar behåller sina positioner', (
   delete template.layout.subtitleCentered
   delete template.layout.uniformSeriesColor
   delete template.layout.showLegend
+  delete template.layout.legendPosition
+  delete template.layout.xTitlePosition
+  delete template.layout.yTitlePosition
   delete template.layout.exportFormat
   delete template.layout.customExportWidth
   delete template.layout.customExportHeight
@@ -35,6 +39,7 @@ test('äldre mallar utan centreringsinställningar behåller sina positioner', (
   assert.equal(restored.subtitleCentered, false)
   assert.equal(restored.uniformSeriesColor, null)
   assert.equal(restored.showLegend, true)
+  assert.equal(restored.legendPosition, null)
   assert.equal(restored.exportFormat, 'powerpoint')
   assert.equal(restored.customExportWidth, 1600)
   assert.equal(restored.customExportHeight, 900)

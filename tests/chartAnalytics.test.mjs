@@ -28,5 +28,6 @@ test('regressionslinjen beräknas på giltiga par och saknas utan variation', ()
 test('automatiska etiketter undviker täta figurer', () => {
   assert.equal(shouldShowAutomaticLabels('line', 2, 10), true)
   assert.equal(shouldShowAutomaticLabels('line', 11, 11), false)
+  assert.equal(shouldShowAutomaticLabels('scatter', 1, 500), false)
   assert.equal(shouldShowAutomaticLabels('histogram', 1, 100), false)
 })

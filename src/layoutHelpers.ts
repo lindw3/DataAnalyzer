@@ -1,6 +1,18 @@
 export type LayoutRect = { x: number; y: number; width: number; height: number }
 export type LayoutGuide = { axis: 'x' | 'y'; position: number }
 
+export type PopupAnchor = { x: number; top: number; bottom: number }
+
+export function placePopup(anchor: PopupAnchor, size: { width: number; height: number }, viewport: { width: number; height: number }, gap = 12, margin = 8) {
+  const clamp = (value: number, length: number, available: number) => Math.max(margin, Math.min(value, available - length - margin))
+  const right = anchor.x + gap
+  const left = right + size.width + margin <= viewport.width ? right : anchor.x - gap - size.width
+  const below = anchor.bottom + gap
+  const above = anchor.top - gap - size.height
+  const top = below + size.height + margin <= viewport.height || above < margin ? below : above
+  return { left: clamp(left, size.width, viewport.width), top: clamp(top, size.height, viewport.height) }
+}
+
 export function unionRects(rects: LayoutRect[]): LayoutRect | null {
   if (!rects.length) return null
   const left = Math.min(...rects.map((rect) => rect.x))
